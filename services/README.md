@@ -29,7 +29,8 @@ Then `docker compose up -d --build`. Check with `docker compose ps`.
 - Prefix service names with `factory-<stack>`.
 - Only fixed test secrets. **Agents can reach these services and know the
   secrets**, so never put real data or real credentials in them.
-- Add `depends_on` for the `factory` service.
+- List every service of the stack under the `factory` service's `depends_on`, so
+  `docker compose run factory` starts all of them.
 - The repo, not the factory, resets and seeds the data from its `test` and
   `start` commands.
 
@@ -41,5 +42,11 @@ Then `docker compose up -d --build`. Check with `docker compose ps`.
 ## Supabase notes
 Image versions are pinned in `supabase.yml`; update them together to the set a
 current `supabase start` uses. It has no Realtime, Edge Functions, Studio or
-image transformation. Recreate it from scratch with
-`docker compose rm -sfv factory-supabase-db && docker compose up -d`.
+image transformation.
+
+To recreate it from scratch, which wipes its data, replace the database and the
+services that migrate or connect to it together. Auth and Storage create their
+tables when they start, so recreating only the database leaves it without them.
+```bash
+docker compose rm -sfv factory-supabase-db factory-supabase-auth factory-supabase-rest factory-supabase-storage && docker compose up -d
+```

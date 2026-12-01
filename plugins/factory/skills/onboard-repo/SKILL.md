@@ -197,9 +197,39 @@ Run each command from `factory.yml` in a clean state, exactly as written:
 4. Validate `factory.yml`: parse it as YAML and check it has every key from the
    template, `port` is a number, and `ticket_modes.default.recipe` is non-empty.
 
-With a backend service, run these inside the factory image on the services'
-network (`docker run --network <project>_default ...`), and also confirm that a
-deliberately broken migration fails `test`.
+With any backend, also confirm that a deliberately broken migration fails `test`.
+
+With a backend that has to be proven in the factory image (Step 3), run commands
+1–3 there. In the factory checkout, with `.env` present, start only the stack's
+services, never `factory` itself:
+
+```bash
+docker compose -f docker-compose.yml -f services/<stack>.yml build factory
+docker compose -f docker-compose.yml -f services/<stack>.yml up -d <every factory-<stack>* service>
+```
+
+The stack is shared. If the `factory` service is running, ask the user before
+going on. Then, from the repo you are onboarding, copy its files (without ignored
+ones such as `.env` and `node_modules`) into a throwaway container:
+
+```bash
+git ls-files -co --exclude-standard -z | COPYFILE_DISABLE=1 tar --null -T - -cf - |
+  docker run --rm -i --network <project>_default --user agent --shm-size 1g \
+    -e CI=true --entrypoint bash <image> -lc \
+    'mkdir ~/repo && cd ~/repo && tar -xf - && git init -q && <commands>'
+```
+
+- `<project>` is the `name:` printed by `docker compose config`; `<image>` is the
+  `image:` of the `factory` service.
+- `<commands>` is `install`, `check` and `test` joined with `&&`, then the `start`
+  check. If the repo has its own Playwright, run `npx playwright install chromium`
+  (or its equivalent) after `install`, as the factory does.
+- A backend inside the repo needs no stack: skip the `docker compose ... up` step
+  and drop `--network`.
+- **Never pass the factory's `.env` to this container** (no `--env-file`, no
+  `docker compose run factory`): repo code would get the factory's tokens.
+- If Docker or a factory checkout isn't available, say in the PR body that the
+  commands were not verified in the factory image.
 
 If anything fails, fix the harness or the commands and rerun all of it. Report
 the outputs (exit codes, test counts, the HTTP status) in the PR body.

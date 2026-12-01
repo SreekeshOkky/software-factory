@@ -3,7 +3,9 @@
 #   COMPOSE_FILE=docker-compose.yml:services/supabase.yml
 # See services/README.md. Every secret here is a fixed, local test value: nothing
 # is published outside the compose network. Never reuse them anywhere else.
-# Data lives in memory-backed storage and is wiped when the containers are removed.
+# The database lives in its container: it survives restarts and is lost when that
+# container is removed or recreated. Uploaded files are held in memory and are lost
+# whenever the storage container stops.
 
 x-secrets:
   jwt: &jwt factory-local-test-only-jwt-secret-not-for-production
@@ -11,12 +13,21 @@ x-secrets:
   service: &service eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJmYWN0b3J5LWxvY2FsIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTcwMDAwMDAwMCwiZXhwIjoyMDAwMDAwMDAwfQ.Dkv7I2mjxm_vcz4gLQI0B-_goWm0bHloDGIciDQsSY8
 
 services:
+  # Every service is listed so that `docker compose run factory` starts them all.
   factory:
     depends_on:
       factory-supabase:
         condition: service_started
       factory-supabase-db:
         condition: service_healthy
+      factory-supabase-auth:
+        condition: service_started
+      factory-supabase-rest:
+        condition: service_started
+      factory-supabase-storage:
+        condition: service_started
+      factory-supabase-mail:
+        condition: service_started
 
   factory-supabase-db:
     image: public.ecr.aws/supabase/postgres:17.6.1.166

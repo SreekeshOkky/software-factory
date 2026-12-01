@@ -108,29 +108,31 @@ repos:
 ```
 No code changes are needed to add a repo. The older `jira: { project: KAN }` form still works.
 
-### 5. Onboard each repo
+### 5. Create `.env`
+```bash
+cp .env.example .env   # fill it in
+```
+Some repos need a real backend, such as Supabase, for their tests and running app. Each stack is a separate compose file in `services/`, switched on with `COMPOSE_FILE` in `.env`: see [services/README.md](services/README.md). If you know a repo needs one, enable it now. Otherwise `onboard-repo` tells you which one it needs.
+
+### 6. Onboard each repo
 Run the `onboard-repo` skill on the repo, either in Claude Code on your machine or in the container. Load it from `plugins/factory/` as a plugin, or copy `plugins/factory/skills/onboard-repo/` into `~/.claude/skills/`. Then run:
 ```
-/onboard-repo [path-to-repo] [--base <branch>] [--no-pr]
+/onboard-repo [path-to-repo] [--base <branch>] [--factory <path>] [--no-pr]
 ```
 It does the following:
 1. Surveys the repo's conventions: stack, layout, code and commit style, styling, a11y/SEO, tests, sync points, and dangerous files.
-2. Writes `CLAUDE.md` (merging into an existing one), `factory.yml` and `docs/app-navigation.md`.
-3. Adds a test harness if the repo has none, with a passing seed test per layer, and proves it can go red. Recipes exist for Astro, Next.js, Vite + React and Python.
-4. Self-checks every `factory.yml` command.
-5. Opens an onboarding PR from `factory/onboard`, after asking you. `--no-pr` stops before pushing.
+2. Writes `CLAUDE.md`, merging into an existing one.
+3. Decides where any backend runs: inside the repo, a stack in `services/`, or a new stack proposed as its own PR to the factory. It asks before using a factory stack, a hosted test project or a fake. `--factory` points it at your factory checkout.
+4. Adds a test harness if the repo has none, with a passing seed test per layer, and proves it can go red. Recipes exist for Astro, Next.js, Vite + React and Python, plus a Supabase backend.
+5. Writes `factory.yml` and `docs/app-navigation.md`.
+6. Self-checks every `factory.yml` command.
+7. Opens an onboarding PR from `factory/onboard`, after asking you. `--no-pr` stops before pushing.
 
 It works in a separate git worktree if your checkout has uncommitted changes.
 
 **Review that PR carefully.** Its `factory.yml` commands run in the container, and its `CLAUDE.md` is the rulebook for every ticket.
 
-### 6. Backend services (if a repo needs them)
-Some repos need a real backend, such as Supabase, for their tests and running app. Each stack is a separate compose file in `services/`, switched on with `COMPOSE_FILE` in `.env`: see [services/README.md](services/README.md). `onboard-repo` tells you which one a repo needs.
-
 ### 7. Run
-```bash
-cp .env.example .env   # fill it in
-```
 ```bash
 DRY_RUN=true docker compose run --rm factory node /app/orchestrator/dist/index.js --once
 ```
@@ -177,7 +179,7 @@ The only thing the factory knows about a repo. `onboard-repo` writes it from [th
 | --- | --- |
 | `install` | Install dependencies in a fresh clone. If the repo has its own Playwright, the factory also installs its Chromium. |
 | `check` | Optional static/type check. It runs before `test` in the red-green check. |
-| `test` | The one command that decides red/green. It must not need secrets or network. |
+| `test` | The one command that decides red/green. It must not need secrets or internet access. A local backend from `services/` is allowed. |
 | `start` | Build and serve the production app on `port`, in the foreground. |
 | `port`, `ready_path` | Where the app listens, and the path polled until it answers (default `/`) |
 | `navigation_doc` | Notes for the verifier (default `docs/app-navigation.md`) |
