@@ -131,7 +131,10 @@ Rules:
   (payment, email or AI APIs), at the network boundary. Don't hand-copy a database.
 - Whatever you choose: migrations run from the repo's own files, data is reset
   and seeded by the repo's `test` and `start` commands, and a broken migration
-  fails `test`. Destructive resets must refuse any host except the factory's.
+  fails `test`. Destructive resets must refuse any host except the factory's, or,
+  behind an explicit override, a disposable instance on this machine.
+- An unreachable backend fails `test`. Never skip those tests or fall back to a
+  mock, and prove it in the self-check.
 - Never edit the factory's `docker-compose.yml`, `Dockerfile` or code from here,
   and never push to it without asking. A stack file runs on the user's machine,
   so it gets its own human review. Without `--factory` and with no checkout
@@ -174,7 +177,8 @@ is a contract with the orchestrator. **Don't rename, drop or add top-level keys.
   repo gets (content, docs, data, migrations…) whose red tests look different.
   Each `recipe` says **what the failing tests must assert**, concretely, using
   this repo's routes, schemas and test helpers.
-- `protected_paths`: from survey item 10, plus `.env*`.
+- `protected_paths`: from survey item 10, plus `.env*` and any backend files its
+  reference says to protect.
 - `commit_style.prefixes`: from survey item 8, most used first.
 
 `docs/app-navigation.md`: fill `templates/app-navigation.md.tmpl` for the
@@ -197,7 +201,8 @@ Run each command from `factory.yml` in a clean state, exactly as written:
 4. Validate `factory.yml`: parse it as YAML and check it has every key from the
    template, `port` is a number, and `ticket_modes.default.recipe` is non-empty.
 
-With any backend, also confirm that a deliberately broken migration fails `test`.
+With any backend, also confirm that `test` fails on a deliberately broken
+migration and, for a backend service, when it can't be reached.
 
 With a backend that has to be proven in the factory image (Step 3), run commands
 1–3 there. In the factory checkout, with `.env` present, start only the stack's

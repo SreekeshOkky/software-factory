@@ -12,6 +12,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # A new Node major is a deliberate change, made together with CI's node-version.
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
