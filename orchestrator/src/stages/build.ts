@@ -1,10 +1,11 @@
-// To Do -> In Progress -> (red, green, evidence) -> PR -> In Review.
+// To Do -> preflight -> In Progress -> (red, green, evidence) -> PR -> In Review.
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { runClaude } from "../claude.js";
 import { LABELS, type RepoEntry } from "../config.js";
 import type { Issue } from "../trackers/index.js";
 import { log } from "../log.js";
+import { preflight } from "../preflight.js";
 import { buildPrompt, evidencePrompt } from "../prompts.js";
 import { agentStatus, checkRedGreen, section } from "../redgreen.js";
 import { loadRepoFactoryYml, protectedViolations, selectMode } from "../repo.js";
@@ -19,14 +20,6 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Promi
   const branch = branchFor(key);
 
   const step = (s: string) => state.step(key, repo.name, "build", s);
-  await tracker.updateLabels(key, [LABELS.building]);
-  await tracker.transitionTo(key, cfg.statuses.in_progress);
-  state.update(key, repo.name, { branch }, { stage: "build", outcome: "started" });
-  await tracker.comment(
-    key,
-    `**Factory started building** on branch \`${branch}\`. It will write failing tests first, then the implementation, then open a PR. Labels on this ticket show the current stage.`,
-  );
-
   const dir = workDirFor(ctx, repo, key, "build");
   const evidenceDir = `${dir}-evidence`;
   await removeDir(evidenceDir);
@@ -37,8 +30,31 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Promi
   const yml = loadRepoFactoryYml(dir);
   if (!yml) throw new Blocked(`\`${repo.name}\` has no factory.yml on \`${repo.base_branch}\`, so it isn't onboarded. Run the onboard-repo skill on it first.`);
   await git(dir, "checkout", "-b", branch);
-  step("installing dependencies");
-  await install(yml, dir);
+  const test = async () => {
+    const r = await runTests(yml, dir);
+    return { code: r.code, output: r.stdout + r.stderr, timedOut: r.timedOut };
+  };
+
+  // The ticket isn't touched until the base commit passes, so a failure leaves it in To Do.
+  await preflight({
+    install: () => {
+      step("preflight: installing dependencies");
+      return install(yml, dir);
+    },
+    test: () => {
+      step(`preflight: testing the untouched ${repo.base_branch}`);
+      return test();
+    },
+  });
+  ctx.holds.delete(repo.name);
+
+  await tracker.updateLabels(key, [LABELS.building]);
+  await tracker.transitionTo(key, cfg.statuses.in_progress);
+  state.update(key, repo.name, { branch }, { stage: "build", outcome: "started" });
+  await tracker.comment(
+    key,
+    `**Factory started building** on branch \`${branch}\`. It will write failing tests first, then the implementation, then open a PR. Labels on this ticket show the current stage.`,
+  );
 
   // 1. Build: red, green, refactor.
   const mode = selectMode(yml, issue);
@@ -77,10 +93,7 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Promi
       await git(dir, "checkout", "--quiet", ref);
     },
     install: () => install(yml, dir),
-    test: async () => {
-      const r = await runTests(yml, dir);
-      return { code: r.code, output: r.stdout + r.stderr };
-    },
+    test,
   });
   if (!rg.ok) throw new Blocked(`Red-green check failed: ${rg.reason}`);
   await git(dir, "checkout", "--quiet", branch);

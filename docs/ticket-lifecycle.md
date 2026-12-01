@@ -38,19 +38,33 @@ Every poll (60 s by default), for each repo, the factory runs: **close → verif
 
 Picks the highest-priority To Do ticket (oldest first) that doesn't have `factory-building`, `factory-pr-open` or `factory-blocked`.
 
-1. Adds `factory-building`, moves the ticket to **In Progress** and comments "Factory started building".
-2. Clones the base branch. If the repo has no `factory.yml`, the ticket is blocked as not onboarded.
-3. Creates branch `factory/KEY`, installs dependencies and picks a **mode** from `factory.yml` by label or issue type (for example `content` for a blog post).
+1. Clones the base branch. If the repo has no `factory.yml`, the ticket is blocked as not onboarded.
+2. Creates branch `factory/KEY` and runs the **preflight**: `install`, `check` and `test` on the untouched base commit. If it fails, the build stops here and [the repo's builds are held](#preflight-failures). The ticket is not blocked.
+3. Adds `factory-building`, moves the ticket to **In Progress**, comments "Factory started building" and picks a **mode** from `factory.yml` by label or issue type (for example `content` for a blog post).
 4. The **builder** works red-green: it commits failing tests (`Factory-Phase: red`), then the implementation. If the ticket is too vague to test, or blocked by something outside the repo, it stops with `STATUS: BLOCKED` and a reason. That is a valid outcome, not an error.
 5. **The factory checks the result itself:**
    - there is at least one commit;
    - no protected path changed (`.env*`, `factory.yml` and the repo's `protected_paths`);
    - there is exactly one red commit, with at least one commit after it;
-   - the tests **fail** at the red commit and **pass** at HEAD.
+   - the tests **fail** at the red commit and **pass** at HEAD. A run killed by the 30-minute timeout counts as neither.
 
    If tests from the red commit were edited later, the ticket isn't blocked. The PR and the Jira comment are flagged so a human can check that no assertion was weakened.
 6. Starts the app. The **evidence agent** screenshots each criterion, and the screenshots are committed under `.factory/evidence/KEY/`.
 7. Pushes the branch and opens the PR. It attaches the screenshots to Jira and comments with the PR link. Then it moves the ticket to **In Review** (if `statuses.review` is set), and swaps `factory-building` for `factory-pr-open`.
+
+#### Preflight failures
+
+A failing preflight means the environment (a backend that is down, a registry that can't be reached) or the base branch is broken. Every ticket in the repo would hit the same thing, so blocking tickets one by one would only create cleanup work. Instead:
+
+- The ticket stays in **To Do**, with no label added. No agent runs.
+- The first failure posts a "Factory can't start this build (preflight)" comment, with the command output, on the ticket that was next in line. Later failures of the same outage only go to the log. `status` shows that ticket's last outcome as `preflight failed`.
+- The repo starts no build for `preflight_retry_seconds` (default 900). Then it tries the next To Do ticket again. The first passing preflight ends the hold.
+- The hold is kept in memory. Restarting the factory retries at once, and posts the comment again if the preflight still fails.
+- Close, verify and review keep running, as do other repos' builds.
+
+There is nothing to change on the ticket: fix the backend or the base branch. A ticket meant to fix a broken base branch can't pass the preflight, so make that fix by hand.
+
+The preflight only covers the start of a build. If a backend goes down later, during the build or the red-green check, the ticket can still be blocked (or, if it recovers between the red and green runs, the red run can fail for the wrong reason).
 
 ### Review: PR open → reviewed
 
@@ -132,7 +146,7 @@ The code is already on the base branch, so there's no PR left to fix.
 | build | "The builder stopped": blocked by something outside the repo (an API, a decision, another ticket) | Resolve the dependency. Update the description only if the scope changed. |
 | build | No `factory.yml` on the base branch | Run `onboard-repo` on the repo. The ticket is fine. |
 | build | Change touches protected paths | A human makes that change, or you split the ticket (edit the description) |
-| build | Red-green check failed (no red commit, more than one, tests pass at red, tests fail at HEAD) | Often a one-off, so retry. If it keeps happening, the ticket is probably too big or unclear: tighten or split it. |
+| build | Red-green check failed (no red commit, more than one, tests pass at red, tests fail at HEAD, a test run timed out) | Often a one-off, so retry. If it keeps happening, the ticket is probably too big or unclear: tighten or split it. |
 | build | Builder made no commits, or the run didn't finish (turn budget) | Retry. If it repeats, split the ticket or raise `max_turns.build`. |
 | review | Reviewer output couldn't be parsed | Retry |
 | review | `factory-pr-open` set but no PR exists | Remove `factory-pr-open` and rebuild, or open the PR |
@@ -146,6 +160,7 @@ The code is already on the base branch, so there's no PR left to fix.
 | Situation | Status | Labels |
 | --- | --- | --- |
 | **Blocked in build** | Move from In Progress back to **To Do** | Remove `factory-blocked` |
+| **Preflight failed** (not a block) | Leave it in **To Do** | Nothing to change. Fix the environment or the base branch. |
 | **Blocked in review, close or verify** | Leave it as it is | Remove `factory-blocked` |
 | **Another review** of an open PR | Leave it | Remove `factory-reviewed` |
 | **Verify again** without rebuilding | Leave it in **Done** | Remove `factory-verify-failed` |

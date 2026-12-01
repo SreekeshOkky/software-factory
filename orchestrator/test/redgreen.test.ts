@@ -50,6 +50,20 @@ describe("checkRedGreen", () => {
     const r = await checkRedGreen(fake(["r1"], "g1", { r1: 1, g1: 2 }).deps);
     expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("ran at g1") });
   });
+
+  it("does not accept a timed-out run as red", async () => {
+    const { deps, calls } = fake(["r1"], "g1", { r1: 1, g1: 0 });
+    const r = await checkRedGreen({ ...deps, test: async () => ({ code: 1, output: "", timedOut: true }) });
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("timed out** at the red commit") });
+    expect(calls.at(-1)).toBe("checkout g1");
+  });
+
+  it("rejects a run that times out at head", async () => {
+    const { deps } = fake(["r1"], "g1", { r1: 1, g1: 0 });
+    let n = 0;
+    const r = await checkRedGreen({ ...deps, test: async () => (n++ === 0 ? { code: 1, output: "" } : { code: 0, output: "hung", timedOut: true }) });
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("timed out at HEAD") });
+  });
 });
 
 describe("builder reply parsing", () => {

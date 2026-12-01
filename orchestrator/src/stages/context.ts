@@ -12,6 +12,15 @@ export interface Ctx {
   trackers: Trackers;
   hosts: CodeHosts;
   state: StateStore;
+  /** Repos whose builds are paused by a failed preflight, by repo name. In memory: a restart retries at once. */
+  holds: Map<string, BuildHold>;
+}
+
+export interface BuildHold {
+  /** Epoch ms before which no build starts. */
+  retryAt: number;
+  /** A tracker comment about this outage has been posted. */
+  reported: boolean;
 }
 
 /** The tracker a repo's tickets live in. */
@@ -39,4 +48,30 @@ export async function block(ctx: Ctx, issue: Issue, repo: RepoEntry, stage: stri
   const tracker = trackerFor(ctx, repo);
   await tracker.comment(issue.key, `**Factory stopped (${stage})**\n\n${reason}\n\n${retryHint(stage, ctx.cfg.statuses.todo)}`);
   await tracker.updateLabels(issue.key, [LABELS.blocked], removeLabels);
+}
+
+export const buildsHeld = (ctx: Ctx, repo: RepoEntry, now = Date.now()): boolean => now < (ctx.holds.get(repo.name)?.retryAt ?? 0);
+
+/**
+ * Pauses a repo's builds after a failed preflight. The cause is repo-wide, so the
+ * ticket keeps its status and labels, and only the first failure is commented.
+ */
+export async function holdBuilds(ctx: Ctx, issue: Issue, repo: RepoEntry, reason: string) {
+  const seconds = ctx.cfg.preflight_retry_seconds;
+  const reported = ctx.holds.get(repo.name)?.reported ?? false;
+  const hold: BuildHold = { retryAt: Date.now() + seconds * 1000, reported };
+  ctx.holds.set(repo.name, hold);
+  log.warn(`${repo.name}: preflight failed, builds held for ${seconds}s (${issue.key} stays queued): ${reason}`);
+  ctx.state.update(issue.key, repo.name, { lastError: reason }, reported ? undefined : { stage: "build", outcome: "preflight failed" });
+  if (reported) return;
+  await trackerFor(ctx, repo).comment(
+    issue.key,
+    [
+      "**Factory can't start this build (preflight)**",
+      `\`${repo.base_branch}\` of \`${repo.name}\` fails in the factory before any change is made. This is an environment or base-branch problem, not a problem with this ticket. No agent ran.`,
+      reason,
+      `Builds for \`${repo.name}\` are paused and retried every ${Math.round(seconds / 60)} min (restart the factory to retry now). Fix the backend or \`${repo.base_branch}\`. Leave this ticket as it is. Further failures aren't commented.`,
+    ].join("\n\n"),
+  );
+  hold.reported = true;
 }

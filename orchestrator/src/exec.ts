@@ -12,6 +12,8 @@ export interface RunResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** The run hit `timeoutMs` and was killed, so its exit code says nothing about the command. */
+  timedOut: boolean;
 }
 
 export interface RunOptions {
@@ -68,6 +70,7 @@ function collect(child: ChildProcess, o: RunOptions, resolve: (r: RunResult) => 
   let stdout = "";
   let stderr = "";
   let pending = "";
+  let timedOut = false;
   child.stdout!.on("data", (d: Buffer) => {
     const s = d.toString();
     stdout = (stdout + s).slice(-tail);
@@ -83,6 +86,7 @@ function collect(child: ChildProcess, o: RunOptions, resolve: (r: RunResult) => 
   child.stderr!.on("data", (d: Buffer) => (stderr = (stderr + d.toString()).slice(-tail)));
   const timer = o.timeoutMs
     ? setTimeout(() => {
+        timedOut = true;
         child.kill("SIGKILL");
         if (o.asAgent) void killAgentProcesses("KILL");
       }, o.timeoutMs)
@@ -90,7 +94,7 @@ function collect(child: ChildProcess, o: RunOptions, resolve: (r: RunResult) => 
   child.on("error", reject);
   child.on("close", (code) => {
     if (timer) clearTimeout(timer);
-    resolve({ code: code ?? 1, stdout, stderr });
+    resolve({ code: code ?? 1, stdout, stderr, timedOut });
   });
   if (o.input !== undefined) child.stdin!.end(o.input);
   else child.stdin!.end();

@@ -1,13 +1,15 @@
 // Poll loop. Each tick, for each repo: close merged PRs, verify Done tickets,
-// review open PRs, then build at most one new ticket. Strictly sequential:
+// review open PRs, then build at most one new ticket (none while the repo's
+// preflight is failing). Strictly sequential:
 // previews share state (one dev server port, one QA dataset).
 import { join } from "node:path";
 import { LABELS, loadEnv, loadFactoryConfig, type RepoEntry } from "./config.js";
 import { log } from "./log.js";
+import { PreflightFailed } from "./preflight.js";
 import { StateStore } from "./state.js";
 import { buildStage } from "./stages/build.js";
 import { closeStage } from "./stages/close.js";
-import { Blocked, block, trackerFor, type Ctx } from "./stages/context.js";
+import { Blocked, block, buildsHeld, holdBuilds, trackerFor, type Ctx } from "./stages/context.js";
 import { reviewStage } from "./stages/review.js";
 import { verifyStage } from "./stages/verify.js";
 import { createCodeHosts } from "./hosts/index.js";
@@ -37,6 +39,10 @@ async function runStage(ctx: Ctx, name: string, stage: Stage, repo: RepoEntry, k
     // Success: drop this stage's clones (node_modules add up fast). Failed stages keep theirs for debugging.
     if (tracked) await cleanWorkspaces(ctx, repo, key, name);
   } catch (e) {
+    if (e instanceof PreflightFailed) {
+      await holdBuilds(ctx, issue, repo, e.message).catch((err) => log.error("failed to report the preflight", err));
+      return;
+    }
     const reason = e instanceof Blocked ? e.message : `Unexpected error: \`${e instanceof Error ? e.message : String(e)}\``;
     if (!(e instanceof Blocked)) log.error(e);
     // Block on every failure so a broken ticket can't burn tokens in a loop.
@@ -54,7 +60,7 @@ export async function tick(ctx: Ctx): Promise<void> {
       for (const key of await tracker.find("toClose", repo)) await runStage(ctx, "close", closeStage, repo, key);
       for (const key of await tracker.find("toVerify", repo)) await runStage(ctx, "verify", verifyStage, repo, key);
       for (const key of await tracker.find("toReview", repo)) await runStage(ctx, "review", reviewStage, repo, key);
-      const [next] = await tracker.find("toBuild", repo);
+      const [next] = buildsHeld(ctx, repo) ? [] : await tracker.find("toBuild", repo);
       if (next && !stopping) await runStage(ctx, "build", buildStage, repo, next, [LABELS.building]);
     } catch (e) {
       log.error(`tick failed for ${repo.name}: ${e instanceof Error ? e.message : String(e)}`);
@@ -75,6 +81,7 @@ async function main() {
     trackers: createTrackers(cfg, env.dryRun),
     hosts: createCodeHosts(cfg, env.dryRun, tmpDir),
     state: new StateStore(join(env.dataDir, "state.json")),
+    holds: new Map(),
   };
   log.info(`factory up: ${cfg.repos.map((r) => `${ctx.hosts.for(r).describe(r)}<-${ctx.trackers.for(r).describe(r)}`).join(", ")}${env.dryRun ? " (dry run)" : ""}`);
 
