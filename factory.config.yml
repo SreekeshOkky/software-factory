@@ -4,6 +4,10 @@
 
 poll_interval_seconds: 60
 
+# If a repo's base branch fails to install, test or start (backend down, broken
+# main), its builds pause this long before trying again, doubling up to an hour.
+preflight_retry_seconds: 900
+
 # Exact status names from your Jira workflow. `review` is optional: leave it
 # out if your workflow has no "In Review" and tickets stay In Progress.
 statuses:

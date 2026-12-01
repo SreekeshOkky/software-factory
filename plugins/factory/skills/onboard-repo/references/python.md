@@ -11,7 +11,7 @@ configured.
 - Framework: FastAPI / Flask / Django / CLI / library. App factory or module-level app?
 - Python version: `requires-python`, `.python-version`.
 - Settings and secrets: pydantic-settings, `os.environ`, `.env`. Tests need safe defaults.
-- Database: SQLite (fine in tests), Postgres (needs a service: say so in the PR),
+- Database: SQLite (fine in tests), Postgres (needs a service: see `SKILL.md` Step 3),
   migrations (Alembic, Django).
 - Existing tests: `tests/`, `conftest.py`, `[tool.pytest.ini_options]`.
 
@@ -44,7 +44,7 @@ markers = ["e2e: browser tests against the running app"]
   ```
   Flask: `app.test_client()`. Django: `pytest-django` and the `client` fixture.
 - Override settings and dependencies in `conftest.py` (FastAPI `app.dependency_overrides`,
-  a temporary SQLite URL) so tests need no secrets or network.
+  a temporary SQLite URL) so tests need no secrets or internet access.
 - E2E (UI only): a `conftest.py` fixture that starts the server with `subprocess` on a
   free port and waits for the ready path, then `page.goto(base_url)`. Mark with `@pytest.mark.e2e`.
 
