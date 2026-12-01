@@ -1,24 +1,72 @@
-// To Do -> In Progress -> (red, green, evidence) -> PR -> In Review.
+// To Do -> preflight -> In Progress -> (red, green, evidence) -> PR -> In Review.
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { runClaude } from "../claude.js";
 import { LABELS, type RepoEntry } from "../config.js";
 import type { Issue } from "../trackers/index.js";
 import { log } from "../log.js";
+import { holdOnError, preflight } from "../preflight.js";
 import { buildPrompt, evidencePrompt } from "../prompts.js";
-import { agentStatus, checkRedGreen, section } from "../redgreen.js";
+import { agentStatus, checkRedGreen, section, toTestRun } from "../redgreen.js";
 import { loadRepoFactoryYml, protectedViolations, selectMode } from "../repo.js";
-import { branchFor, changedFiles, freshClone, git, install, pushBranch, redCommits, removeDir, runTests, startApp } from "../workspace.js";
+import { killAgentProcesses } from "../exec.js";
+import { branchFor, changedFiles, freshClone, git, install, pushBranch, redCommits, removeDir, resetTree, runTests, startApp } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
 
-export async function buildStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Promise<void> {
+export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Promise<void> {
   const { cfg, env, state } = ctx;
   const host = hostFor(ctx, repo);
   const tracker = trackerFor(ctx, repo);
-  const key = issue.key;
+  const key = queued.key;
   const branch = branchFor(key);
 
   const step = (s: string) => state.step(key, repo.name, "build", s);
+  const dir = workDirFor(ctx, repo, key, "build");
+  const evidenceDir = `${dir}-evidence`;
+  await removeDir(evidenceDir);
+  mkdirSync(evidenceDir, { recursive: true });
+
+  step(`cloning ${repo.base_branch}`);
+  const yml = await holdOnError(async () => {
+    await freshClone(host.remote(repo), dir, repo.base_branch);
+    return loadRepoFactoryYml(dir);
+  });
+  if (!yml) throw new Blocked(`\`${repo.name}\` has no factory.yml on \`${repo.base_branch}\`, so it isn't onboarded. Run the onboard-repo skill on it first.`);
+  await git(dir, "checkout", "-b", branch);
+  const test = async () => toTestRun(await runTests(yml, dir));
+
+  // The ticket's status and labels don't change until the base commit passes, so a failure leaves it in To Do.
+  try {
+    await preflight({
+      install: () => {
+        step("preflight: installing dependencies");
+        return install(yml, dir);
+      },
+      test: () => {
+        step(`preflight: testing the untouched ${repo.base_branch}`);
+        return test();
+      },
+      start: async () => {
+        step(`preflight: starting the app from ${repo.base_branch}`);
+        await (await startApp(yml, dir)).stop();
+      },
+    });
+  } finally {
+    // Anything the commands left running (a server, a watcher) would hold the port for the next run.
+    await killAgentProcesses("KILL");
+  }
+  ctx.holds.delete(repo.name);
+  await resetTree(dir);
+
+  // The preflight can take a long time: build only what is still queued, as it reads now.
+  const stillQueued = (await tracker.find("toBuild", repo)).includes(key);
+  const issue = stillQueued ? await tracker.getIssue(key) : undefined;
+  if (!issue || ctx.trackers.route(tracker, issue)?.name !== repo.name) {
+    log.info(`${key}: left the build queue during the preflight, so it isn't built`);
+    state.update(key, repo.name, {}, { stage: "build", outcome: "skipped: no longer queued" });
+    return;
+  }
+
   await tracker.updateLabels(key, [LABELS.building]);
   await tracker.transitionTo(key, cfg.statuses.in_progress);
   state.update(key, repo.name, { branch }, { stage: "build", outcome: "started" });
@@ -26,19 +74,6 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Promi
     key,
     `**Factory started building** on branch \`${branch}\`. It will write failing tests first, then the implementation, then open a PR. Labels on this ticket show the current stage.`,
   );
-
-  const dir = workDirFor(ctx, repo, key, "build");
-  const evidenceDir = `${dir}-evidence`;
-  await removeDir(evidenceDir);
-  mkdirSync(evidenceDir, { recursive: true });
-
-  step(`cloning ${repo.base_branch}`);
-  await freshClone(host.remote(repo), dir, repo.base_branch);
-  const yml = loadRepoFactoryYml(dir);
-  if (!yml) throw new Blocked(`\`${repo.name}\` has no factory.yml on \`${repo.base_branch}\`, so it isn't onboarded. Run the onboard-repo skill on it first.`);
-  await git(dir, "checkout", "-b", branch);
-  step("installing dependencies");
-  await install(yml, dir);
 
   // 1. Build: red, green, refactor.
   const mode = selectMode(yml, issue);
@@ -77,10 +112,7 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Promi
       await git(dir, "checkout", "--quiet", ref);
     },
     install: () => install(yml, dir),
-    test: async () => {
-      const r = await runTests(yml, dir);
-      return { code: r.code, output: r.stdout + r.stderr };
-    },
+    test,
   });
   if (!rg.ok) throw new Blocked(`Red-green check failed: ${rg.reason}`);
   await git(dir, "checkout", "--quiet", branch);

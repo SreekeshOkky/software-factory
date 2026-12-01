@@ -22,7 +22,7 @@ Every poll (60s by default), for each repo, the factory runs these stages in ord
 
 | Trigger | What happens | Who decides |
 | --- | --- | --- |
-| Ticket in **To Do** with label `factory-enabled` (highest priority, then oldest, first) | The ticket moves to In Progress. If the repo has no `factory.yml`, the ticket is blocked as not onboarded. The builder works on a fresh branch `factory/KEY` and commits failing tests (`Factory-Phase: red`), then the implementation. The factory then **checks the TDD claim itself**: exactly one red commit, tests must fail at it and pass at HEAD, and no protected path may change. If tests from the red commit were edited later, the PR and Jira comment flag it for a human. The factory starts the app, the `evidence-capture` agent screenshots each criterion, and the factory opens a PR. The screenshots are attached to Jira, and the ticket moves to In Review. | Code. The agent only writes code. |
+| Ticket in **To Do** with label `factory-enabled` (highest priority, then oldest, first) | If the repo has no `factory.yml`, the ticket is blocked as not onboarded. A [preflight](#preflight) installs, tests and starts the untouched base branch, and only then does the ticket move to In Progress. The builder works on a fresh branch `factory/KEY` and commits failing tests (`Factory-Phase: red`), then the implementation. The factory then **checks the TDD claim itself**: exactly one red commit, tests must fail at it and pass at HEAD (a run that times out, is killed or can't execute counts as neither), and no protected path may change. If tests from the red commit were edited later, the PR and Jira comment flag it for a human. The factory starts the app, the `evidence-capture` agent screenshots each criterion, and the factory opens a PR. The screenshots are attached to Jira, and the ticket moves to In Review. | Code. The agent only writes code. |
 | PR open | The `pr-reviewer` agent reads the ticket, the diff and CLAUDE.md. It returns comments and a criteria-coverage table as JSON, which the factory posts as a `COMMENT` review. Comments on lines outside the diff go into the review body. | The agent comments. It never approves. |
 | PR **merged** by you | The ticket moves to **Done**. A PR closed without merging blocks the ticket. | You |
 | Ticket in **Done** | The `ticket-verifier` agent checks every criterion on the base branch in a real browser. It sees no code. A PASS/FAIL/UNTESTABLE table and screenshots go to Jira. If `regression_tests: true` and everything passes, the builder writes Playwright regression tests on `factory/KEY-regression`, and the factory opens a PR once the suite passes. | You read the verdict. |
@@ -31,11 +31,20 @@ Any `factory-enabled` ticket in Done gets verified, including one you moved ther
 
 Labels track progress: `factory-building` → `factory-pr-open` → `factory-reviewed` → `factory-merged` → `factory-verified` (or `factory-verify-failed`).
 
-Any failure adds **`factory-blocked`** with a Jira comment explaining why. Examples: not onboarded, no red commit or more than one, tests passing at red or failing at HEAD, a protected-path change, the app not starting, an agent giving up, or unparseable agent output.
+Any failure, except a failed [preflight](#preflight), adds **`factory-blocked`** with a Jira comment explaining why. Examples: not onboarded, no red commit or more than one, tests passing at red or failing at HEAD, a protected-path change, the app not starting, an agent giving up, or unparseable agent output.
 
 **To retry:** fix the cause and remove `factory-blocked`.
-- **A failed build** has already moved the ticket to In Progress, so also move it back to **To Do**. The rebuild force-pushes `factory/KEY`.
+- **A failed build** has usually moved the ticket to In Progress, so also move it back to **To Do** if it left it. The rebuild force-pushes `factory/KEY`.
 - **A review, verify or close failure** retries as soon as the label is gone. A PR closed without merging blocks again until you reopen it.
+
+### Preflight
+
+Before the builder runs, the factory clones the base branch and runs `install`, `check`, `test` and `start` on the untouched commit. If any of that fails (including an invalid `factory.yml`), the cause is the environment (for example a code host or backend that is down) or the base branch, so:
+- no agent runs and no tokens are spent;
+- the ticket isn't blocked: it stays in To Do with its labels unchanged, and the first failure of an outage adds one comment explaining why;
+- the repo builds nothing for `preflight_retry_seconds` (default 15 minutes), then tries again. The pause doubles after each failure, up to an hour (or the configured value, if longer), until the preflight passes. Restarting the factory retries at once. Other repos, and this repo's close, verify and review stages, carry on.
+
+A ticket meant to repair a broken base branch can't be built this way: fix the branch by hand.
 
 For every case (what the agents read from a ticket, every block reason, handling review comments and verifier verdicts, rebuilding a merged ticket and edge cases), see [docs/ticket-lifecycle.md](docs/ticket-lifecycle.md).
 
@@ -158,6 +167,7 @@ Mounted read-only into the container, so edits need only a restart.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `poll_interval_seconds` | `60` | Time between ticks |
+| `preflight_retry_seconds` | `900` | How long a repo's builds pause after a failed [preflight](#preflight). Doubles while it keeps failing, up to an hour |
 | `statuses.todo` / `in_progress` / `review` / `done` | (required, `review` optional) | Exact status names in your Jira workflow |
 | `enable_label` | `factory-enabled` | Only tickets with this label are touched |
 | `max_turns.build` / `evidence` / `review` / `verify` | `150` / `40` / `40` / `60` | Turn budget per agent run |
@@ -178,9 +188,9 @@ The only thing the factory knows about a repo. `onboard-repo` writes it from [th
 | Key | Meaning |
 | --- | --- |
 | `install` | Install dependencies in a fresh clone. If the repo has its own Playwright, the factory also installs its Chromium. |
-| `check` | Optional static/type check. It runs before `test` in the red-green check. |
-| `test` | The one command that decides red/green. It must not need secrets or internet access. A local backend from `services/` is allowed. |
-| `start` | Build and serve the production app on `port`, in the foreground. |
+| `check` | Optional static/type check. It runs before `test` in the preflight and the red-green check. |
+| `test` | The one command that gates the preflight and decides red/green. It must not need secrets or internet access. A local backend from `services/` is allowed. |
+| `start` | Build and serve the production app on `port`, in the foreground. The preflight also runs it, before each build. |
 | `port`, `ready_path` | Where the app listens, and the path polled until it answers (default `/`) |
 | `navigation_doc` | Notes for the verifier (default `docs/app-navigation.md`) |
 | `protected_paths` | Globs the builder must not change. `.env*` and `factory.yml` are always added. |
@@ -207,11 +217,11 @@ The container refuses to start without the required ones. Each tracker's and cod
 | --- | --- |
 | Which stage is every ticket at? | `docker compose exec factory status` lists each ticket with its state (RUNNING, BLOCKED or idle), stage and current step, when it last changed, its total cost and its PR. |
 | What happened to one ticket? | `docker compose exec factory status KAN-4` shows the full timeline, the red/green commits, the cost and the last error. |
-| What's happening right now? | `docker compose logs -f`. Every step (`KAN-4 [build] installing dependencies`) and every agent tool call (`KAN-4-build › Edit src/…`, `› Bash npm test`) appears as it happens, plus each agent's time, turns and cost when it ends. |
+| What's happening right now? | `docker compose logs -f`. Every step (`KAN-4 [build] preflight: installing dependencies`) and every agent tool call (`KAN-4-build › Edit src/…`, `› Bash npm test`) appears as it happens, plus each agent's time, turns and cost when it ends. |
 | Log after a container restart | `/data/factory.log` holds the same lines. Docker's own log is rotated at 5 × 20 MB. |
 | Exactly what an agent did | `/data/runs/KAN-4-build-<time>.jsonl` holds every message, tool call and tool result, streamed live. Claude Code's own session files persist in the `agent-transcripts` volume. |
 | The workspace of a failed stage | `/work/<repo>/KAN-4-<stage>`. Clones are deleted when a stage succeeds and kept when it fails. |
-| From Jira | Labels show the stage. Comments mark the build start, PR, review, merge, verdict and any block. |
+| From Jira | Labels show the stage. Comments mark the build start, PR, review, merge, verdict, any block and the start of a preflight outage. |
 
 ```bash
 docker compose exec factory tail -f /data/factory.log
@@ -235,6 +245,7 @@ The `pre-push` hook refuses any push to `main`, so changes land through a PR. It
 Layout:
 - `orchestrator/src/index.ts`: the poll loop
 - `stages/*`: one file per lifecycle step (`build`, `review`, `close`, `verify`), plus the shared `context.ts` and blocking logic
+- `preflight.ts`: the base-branch check that runs before the builder
 - `redgreen.ts`: the TDD check
 - `repo.ts`: the `factory.yml` contract, ticket modes and protected paths
 - `config.ts`: `factory.config.yml` and environment. `labels.ts`: the progress labels

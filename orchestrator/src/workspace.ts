@@ -65,18 +65,30 @@ export async function pushBranch(agentDir: string, remote: GitRemote, branch: st
   await removeDir(bundle);
 }
 
+function mustFinish(what: string, r: RunResult): void {
+  if (!r.timedOut && r.code === 0) return;
+  const how = r.timedOut ? "timed out" : `failed (exit code ${r.code})`;
+  throw new Error(`${what} ${how}: ${r.stderr.slice(-2000) || r.stdout.slice(-2000)}`);
+}
+
 export async function install(yml: RepoFactoryYml, dir: string): Promise<void> {
   const r = await sh(yml.install, { cwd: dir, timeoutMs: 20 * 60_000, tailChars: 20_000, asAgent: true });
-  if (r.code !== 0) throw new Error(`install failed: ${r.stderr.slice(-2000) || r.stdout.slice(-2000)}`);
+  mustFinish("install", r);
   // The repo's own Playwright needs browsers for its exact version.
   if (existsSync(join(dir, "node_modules/.bin/playwright"))) {
-    await sh("npx --no-install playwright install chromium", { cwd: dir, timeoutMs: 10 * 60_000, asAgent: true });
+    mustFinish("playwright install", await sh("npx --no-install playwright install chromium", { cwd: dir, timeoutMs: 10 * 60_000, asAgent: true }));
   }
 }
 
 export function runTests(yml: RepoFactoryYml, dir: string): Promise<RunResult> {
   const cmd = yml.check ? `${yml.check} && ${yml.test}` : yml.test;
   return sh(cmd, { cwd: dir, timeoutMs: 30 * 60_000, tailChars: 30_000, asAgent: true });
+}
+
+/** Drops what running the repo's commands left in the tree. Ignored files (dependencies) stay. */
+export async function resetTree(dir: string): Promise<void> {
+  await git(dir, "reset", "--hard", "--quiet");
+  await git(dir, "clean", "-fd", "--quiet");
 }
 
 /** Commit that carries the `Factory-Phase: red` trailer, oldest first. */

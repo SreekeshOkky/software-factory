@@ -3,6 +3,9 @@
 # don't rename, drop or add top-level keys. The factory itself never edits
 # this file (it is always a protected path).
 
+# `install`, `check`, `test` and `start` must all work on the base branch: the
+# factory runs them there before each build and holds the repo's builds if not.
+
 # Install dependencies from the lockfile. Runs in a fresh clone.
 install: "{{INSTALL}}"            # e.g. npm ci | pnpm install --frozen-lockfile | pip install -e '.[dev]'
 
