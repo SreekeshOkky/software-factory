@@ -1,6 +1,6 @@
 // Done -> verifier checks the acceptance criteria on the merged base branch, in
 // a browser, without seeing any code. Optional: regression-test PR on full PASS.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { lastJsonBlock, runClaude } from "../claude.js";
 import { LABELS, type RepoEntry } from "../config.js";
@@ -9,6 +9,7 @@ import { log } from "../log.js";
 import { regressionPrompt, verifyPrompt } from "../prompts.js";
 import { inconclusive, toTestRun } from "../redgreen.js";
 import { loadRepoFactoryYml, type RepoFactoryYml } from "../repo.js";
+import { readWorkspaceText, snapshotPngs } from "../safe-fs.js";
 import { changedFiles, freshClone, git, install, pushBranch, removeDir, runTests, startApp, type RunningApp } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
 
@@ -50,9 +51,10 @@ export async function verifyStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Prom
   await freshClone(hostFor(ctx, repo).remote(repo), dir, repo.base_branch);
   const yml = loadRepoFactoryYml(dir);
   if (!yml) throw new Blocked(`\`${repo.name}\` isn't onboarded (no factory.yml), so it can't be verified.`);
+  // Read before any repo code runs, so these are the notes as committed.
+  const nav = readWorkspaceText(dir, yml.navigation_doc) ?? "";
   step("installing dependencies");
   await install(yml, dir);
-  const nav = existsSync(join(dir, yml.navigation_doc)) ? readFileSync(join(dir, yml.navigation_doc), "utf8") : "";
 
   step("starting the app");
   const app = await startApp(yml, dir);
@@ -86,8 +88,10 @@ export async function verifyStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Prom
 
   step("posting verdicts to the ticket");
   const failed = rows.filter((r) => r.verdict !== "PASS");
-  const pngs = readdirSync(shots, { recursive: true }).map(String).filter((f) => f.endsWith(".png"));
-  await tracker.attach(key, pngs.map((f) => join(shots, f)));
+  const snapshot = join(env.dataDir, "tmp", `${repo.name}-${key}-verify-shots`);
+  const { files: pngs, skipped } = snapshotPngs(shots, snapshot);
+  if (skipped.length) log.warn(`${key}: ignored screenshots that aren't plain files: ${skipped.join(", ")}`);
+  await tracker.attach(key, pngs.map((f) => join(snapshot, f)));
   await tracker.comment(
     key,
     [
@@ -101,6 +105,7 @@ export async function verifyStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Prom
   );
   await tracker.updateLabels(key, [failed.length ? LABELS.verifyFailed : LABELS.verified]);
   state.update(key, repo.name, {}, { stage: "verify", outcome: failed.length ? `${failed.length} not passing` : "all pass" });
+  rmSync(snapshot, { recursive: true, force: true });
 }
 
 /** Builder agent writes Playwright regression tests for the verified criteria; factory opens a PR. */
