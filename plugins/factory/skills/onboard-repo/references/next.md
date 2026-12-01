@@ -82,5 +82,5 @@ port: 3000
 ready_path: "/"
 ```
 If `next build` needs env vars, put **non-secret placeholders** in `.env.test` or the
-script, never real values. If the app needs a database, say so in the PR. A test
-container or mock layer is a separate decision for a human.
+script, never real values. If the app needs a database or another backend, follow
+Step 3 of `SKILL.md`.
