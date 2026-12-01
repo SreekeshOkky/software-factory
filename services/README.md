@@ -38,7 +38,8 @@ Then `docker compose up -d --build`. Check with `docker compose ps`.
 - One shared instance per stack. This is safe because the factory runs one stage
   at a time. Don't point two factories or a developer at the same instance.
 - The factory doesn't start a stack just because a repo needs it: enable it.
-- The verifier and evidence agents don't log in. Acceptance criteria behind a
+- The verifier and evidence agents sign in only with local test users listed
+  under "Test users" in the repo's navigation doc. Without one, criteria behind a
   sign-in can't be verified, and screenshots stop at the login page.
 
 ## Supabase notes

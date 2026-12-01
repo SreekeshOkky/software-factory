@@ -57,7 +57,10 @@ that matter for this app in the PR:
 3. **`seed`**: users through `POST /auth/v1/admin/users` (fixed ids), files
    through the storage API, rows through SQL with fixed ids and dates relative to
    today. Run the app's real promotion or onboarding steps; if the seed needs
-   extra inserts to look right, that may be an app bug: report it.
+   extra inserts to look right, that may be an app bug: report it. Give the users
+   fixed test passwords and list them under "Test users" in
+   `docs/app-navigation.md`. The factory's Supabase stack counts as local for
+   this; a hosted project doesn't.
 4. **`start`**: reset, seed, build the web app with the public URL and anon key,
    serve it with its API on the `factory.yml` port. Set every Supabase variable
    the app and its server code read, so a committed `.env*` file can't point them

@@ -75,6 +75,10 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
     `**Factory started building** on branch \`${branch}\`. It will write failing tests first, then the implementation, then open a PR. Labels on this ticket show the current stage.`,
   );
 
+  // The navigation notes name the accounts the evidence agent may sign in with,
+  // so they are read from the base branch before the builder can touch them.
+  const nav = existsSync(join(dir, yml.navigation_doc)) ? readFileSync(join(dir, yml.navigation_doc), "utf8") : "";
+
   // 1. Build: red, green, refactor.
   const mode = selectMode(yml, issue);
   const trackerMcp = tracker.agentMcpServers?.() ?? {};
@@ -136,7 +140,6 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
   step("evidence agent taking screenshots");
   let evidenceList = "";
   try {
-    const nav = existsSync(join(dir, yml.navigation_doc)) ? readFileSync(join(dir, yml.navigation_doc), "utf8") : "";
     const ev = await runClaude(env, {
       agent: "evidence-capture",
       label: `${key}-evidence`,

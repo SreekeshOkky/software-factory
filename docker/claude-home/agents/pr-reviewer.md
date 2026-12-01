@@ -19,7 +19,11 @@ Check, in this order:
 3. **Correctness.** Bugs, unhandled states, broken edge cases, things that
    only work at one viewport or in one theme.
 4. **Security.** Secrets, unsafe HTML, new third-party scripts, widened
-   permissions, edits to protected paths.
+   permissions, edits to protected paths. Comment on any change to the "Test
+   users" section of the navigation doc (`docs/app-navigation.md` unless
+   `factory.yml` names another): the factory's browser agents sign in with those
+   accounts, so each must be a fixed test user that the repo's own seed creates
+   locally.
 5. **Scope.** Changes the ticket didn't ask for.
 
 Rules for comments:

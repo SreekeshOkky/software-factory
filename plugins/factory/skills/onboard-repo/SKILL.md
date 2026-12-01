@@ -12,7 +12,7 @@ The factory knows nothing about a repo except what these files say:
 |---|---|---|
 | `CLAUDE.md` | every agent | Project rules: stack, conventions, styling, a11y/SEO, sync points, commits, off-limits files |
 | `factory.yml` | orchestrator + builder | Commands, port, ticket modes, protected paths, commit style |
-| `docs/app-navigation.md` | verifier | How to reach every screen in the running app |
+| `docs/app-navigation.md` | screenshot and verifier agents | How to reach every screen in the running app, and the test users to sign in with |
 | test harness | `factory.yml` `test` | Must be able to **fail** (red) and **pass** (green) |
 
 Your job is to produce these files from what the repo **actually does**, not
@@ -182,12 +182,37 @@ is a contract with the orchestrator. **Don't rename, drop or add top-level keys.
 - `commit_style.prefixes`: from survey item 8, most used first.
 
 `docs/app-navigation.md`: fill `templates/app-navigation.md.tmpl` for the
-verifier, who reads **no source code**. Start the app (`start`) and crawl:
+screenshot and verifier agents, which read **no source code**. Start the app
+(`start`) and crawl:
 list every route from the router/pages dir and the sitemap, `curl` each, and
 note the persistent UI (header, mobile nav, menus, palettes, theme toggle, modals)
 with how to open it (selector, keyboard shortcut) and what it contains. Describe
 dynamic routes with one real example URL each. Note anything that needs secrets or
 network and won't work locally.
+
+**"Test users" in `docs/app-navigation.md`.** The verifier and the screenshot
+agent sign in only with accounts listed in that section. Without one, signed-in
+criteria end as UNTESTABLE.
+- List a user only if the repo's own seed creates it in a local backend when
+  `start` runs. Local means a process `start` runs itself or one of the factory's
+  `services/` stacks. A hosted project is never local, even one meant for tests.
+  These fixed test values belong in the doc; they are not secrets.
+- Never list a real account, a password used anywhere else, a value read from
+  `.env`, or a user of a hosted environment. If you can't tell whether a
+  backend or an account is local, leave it out and ask.
+- Check where the sign-in really goes: the auth URL the app uses with no `.env`
+  file present (the factory's clone has none) must be local. A hosted provider's
+  embedded form doesn't qualify, even on a local page.
+- Add one user per role that sees different screens.
+- With the app running that way, sign in with each user in a real browser before
+  listing it. If you can't, leave it out and say so in the PR.
+- Write `None.` if no user qualifies, including when sign-in needs an external
+  identity provider or the sign-in page is on another origin than the app. A local
+  sign-in page that calls a local backend's API is fine. Say in the PR which
+  screens the agents can't reach. Don't add seed users or an auth bypass to the
+  app without asking.
+- The screenshot step reads this doc from the base branch, so a ticket's own
+  changes to it count only after they are merged.
 
 ## Step 6. Self-check
 

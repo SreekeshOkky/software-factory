@@ -11,7 +11,7 @@ Jira verdict table ◀── verify in browser ◀── Jira "Done" ◀── h
 The factory works with any repo. Everything repo-specific lives in the target repo, in files the **`onboard-repo`** skill writes:
 - `CLAUDE.md`: project rules
 - `factory.yml`: commands and ticket modes (see [the contract](#factoryyml-per-repo))
-- `docs/app-navigation.md`: navigation notes for the verifier
+- `docs/app-navigation.md`: navigation notes and local test users for the browser agents
 - a test harness
 
 Agents only write code, comments and verdicts. Plain TypeScript code makes every workflow decision: Jira transitions, labels, comments, pushes and PRs.
@@ -82,6 +82,7 @@ How the separation holds:
 - Agents have unrestricted outbound network access, so they could send repo contents elsewhere. Use an egress proxy if that matters to you.
 - The agent can read its own Claude token.
 - If Rovo MCP is on, the builder's MCP config holds the Jira credentials for the length of its run.
+- The screenshot and verifier agents sign in to the local app with the test users in `docs/app-navigation.md`. Only their instructions limit this; the browser doesn't enforce where credentials go. The builder also has a browser, with no sign-in rule. Screenshots of signed-in pages are attached to the ticket, and build screenshots are committed to the PR branch, so they stay in git history after a merge. Seed fake data only.
 - Commands in `factory.yml` run as `agent` and are trusted, because a human reviews them in the onboarding PR.
 
 ## Setup
@@ -192,7 +193,7 @@ The only thing the factory knows about a repo. `onboard-repo` writes it from [th
 | `test` | The one command that gates the preflight and decides red/green. It must not need secrets or internet access. A local backend from `services/` is allowed. |
 | `start` | Build and serve the production app on `port`, in the foreground. The preflight also runs it, before each build. |
 | `port`, `ready_path` | Where the app listens, and the path polled until it answers (default `/`) |
-| `navigation_doc` | Notes for the verifier (default `docs/app-navigation.md`) |
+| `navigation_doc` | Notes and test users for the screenshot and verifier agents (default `docs/app-navigation.md`). The screenshot step reads it from the base branch. |
 | `protected_paths` | Globs the builder must not change. `.env*` and `factory.yml` are always added. |
 | `commit_style` | `prefixes` the builder uses, and a `trailer` (default `Jira: {KEY}`) |
 | `ticket_modes` | Red-test recipes. The first non-default mode whose `match.labels` or `match.issue_types` hits the ticket wins; otherwise `default`, which is required. |
