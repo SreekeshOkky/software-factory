@@ -13,7 +13,7 @@ function fake(reds: string[], head: string, codes: Record<string, number>) {
       calls.push(`checkout ${r}`);
     },
     install: async () => void calls.push(`install ${at}`),
-    test: async () => ({ code: codes[at] ?? 0, output: `ran at ${at}` }),
+    test: async () => ({ code: codes[at] ?? 0, output: `ran at ${at}`, timedOut: false }),
   };
   return { deps, calls };
 }
@@ -58,10 +58,25 @@ describe("checkRedGreen", () => {
     expect(calls.at(-1)).toBe("checkout g1");
   });
 
+  it.each([
+    [{ code: 1, signal: "SIGKILL" }, "killed by SIGKILL"],
+    [{ code: 137 }, "exit code 137"],
+    [{ code: 127 }, "exit code 127"],
+  ])("does not accept a run that never finished as red: %o", async (run, why) => {
+    const { deps } = fake(["r1"], "g1", {});
+    const r = await checkRedGreen({ ...deps, test: async () => ({ output: "", timedOut: false, ...run }) });
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining(why) });
+  });
+
+  it("accepts a high exit code that counts failures as red", async () => {
+    const { deps } = fake(["r1"], "g1", { r1: 130, g1: 0 });
+    expect(await checkRedGreen(deps)).toMatchObject({ ok: true });
+  });
+
   it("rejects a run that times out at head", async () => {
     const { deps } = fake(["r1"], "g1", { r1: 1, g1: 0 });
     let n = 0;
-    const r = await checkRedGreen({ ...deps, test: async () => (n++ === 0 ? { code: 1, output: "" } : { code: 0, output: "hung", timedOut: true }) });
+    const r = await checkRedGreen({ ...deps, test: async () => (n++ === 0 ? { code: 1, output: "", timedOut: false } : { code: 0, output: "hung", timedOut: true }) });
     expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("timed out at HEAD") });
   });
 });

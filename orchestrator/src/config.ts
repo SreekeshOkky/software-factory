@@ -40,7 +40,7 @@ const RepoEntry = z.preprocess(
 
 export const FactoryConfigSchema = z.object({
   poll_interval_seconds: z.number().int().positive().default(60),
-  /** How long a repo's builds pause after a failed preflight. */
+  /** How long a repo's builds pause after a first failed preflight; later pauses are longer. */
   preflight_retry_seconds: z.number().int().positive().default(900),
   statuses: z.object({
     todo: z.string(),

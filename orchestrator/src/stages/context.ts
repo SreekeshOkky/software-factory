@@ -12,7 +12,10 @@ export interface Ctx {
   trackers: Trackers;
   hosts: CodeHosts;
   state: StateStore;
-  /** Repos whose builds are paused by a failed preflight, by repo name. In memory: a restart retries at once. */
+  /**
+   * Open preflight outages, by repo name. Builds are paused while `now < retryAt`;
+   * the entry is removed when a preflight passes. In memory: a restart retries at once.
+   */
   holds: Map<string, BuildHold>;
 }
 
@@ -21,6 +24,8 @@ export interface BuildHold {
   retryAt: number;
   /** A tracker comment about this outage has been posted. */
   reported: boolean;
+  /** Failed preflights in a row, which lengthens the pause. */
+  failures: number;
 }
 
 /** The tracker a repo's tickets live in. */
@@ -34,10 +39,10 @@ export const workDirFor = (ctx: Ctx, repo: RepoEntry, key: string, stage: string
 /** Thrown for expected stops (not onboarded, red didn't fail, ...): blocks the ticket with a clear reason. */
 export class Blocked extends Error {}
 
-/** How to retry a blocked stage. A build only starts from the To Do status, and it has already moved the ticket on. */
+/** How to retry a blocked stage. A build only starts from the To Do status, and it may have moved the ticket on. */
 export function retryHint(stage: string, todoStatus: string): string {
   const label = `remove the \`${LABELS.blocked}\` label`;
-  if (stage === "build") return `Fix the cause, move the ticket back to **${todoStatus}**, and ${label}. The factory will build it again.`;
+  if (stage === "build") return `Fix the cause, move the ticket back to **${todoStatus}** if it has left it, and ${label}. The factory will build it again.`;
   return `Fix the cause and ${label}, and the factory will retry this stage.`;
 }
 
@@ -52,25 +57,37 @@ export async function block(ctx: Ctx, issue: Issue, repo: RepoEntry, stage: stri
 
 export const buildsHeld = (ctx: Ctx, repo: RepoEntry, now = Date.now()): boolean => now < (ctx.holds.get(repo.name)?.retryAt ?? 0);
 
+/** The longest the pause grows to, unless the configured pause is longer still. */
+const MAX_HOLD_SECONDS = 3600;
+
+const duration = (seconds: number) => (seconds < 120 ? `${seconds} s` : `${Math.round(seconds / 60)} min`);
+
 /**
- * Pauses a repo's builds after a failed preflight. The cause is repo-wide, so the
- * ticket keeps its status and labels, and only the first failure is commented.
+ * Pauses a repo's builds after a failed preflight, twice as long after each
+ * failure in a row. The cause is repo-wide, so the ticket keeps its status and
+ * labels, and each outage is commented once (retried if posting fails).
  */
 export async function holdBuilds(ctx: Ctx, issue: Issue, repo: RepoEntry, reason: string) {
-  const seconds = ctx.cfg.preflight_retry_seconds;
-  const reported = ctx.holds.get(repo.name)?.reported ?? false;
-  const hold: BuildHold = { retryAt: Date.now() + seconds * 1000, reported };
+  const base = ctx.cfg.preflight_retry_seconds;
+  const max = Math.max(base, MAX_HOLD_SECONDS);
+  const prev = ctx.holds.get(repo.name);
+  const failures = (prev?.failures ?? 0) + 1;
+  const seconds = Math.min(base * 2 ** (failures - 1), max);
+  const hold: BuildHold = { retryAt: Date.now() + seconds * 1000, reported: prev?.reported ?? false, failures };
   ctx.holds.set(repo.name, hold);
   log.warn(`${repo.name}: preflight failed, builds held for ${seconds}s (${issue.key} stays queued): ${reason}`);
-  ctx.state.update(issue.key, repo.name, { lastError: reason }, reported ? undefined : { stage: "build", outcome: "preflight failed" });
-  if (reported) return;
+  // Every ticket that was next in line shows why in `status`, once.
+  const outcome = "preflight failed";
+  const noted = ctx.state.get(issue.key)?.history.at(-1)?.outcome === outcome;
+  ctx.state.update(issue.key, repo.name, { lastError: reason }, noted ? undefined : { stage: "build", outcome });
+  if (hold.reported) return;
   await trackerFor(ctx, repo).comment(
     issue.key,
     [
       "**Factory can't start this build (preflight)**",
-      `\`${repo.base_branch}\` of \`${repo.name}\` fails in the factory before any change is made. This is an environment or base-branch problem, not a problem with this ticket. No agent ran.`,
+      `The factory can't get \`${repo.base_branch}\` of \`${repo.name}\` ready before any change is made. This is an environment or base-branch problem, not a problem with this ticket. No agent ran.`,
       reason,
-      `Builds for \`${repo.name}\` are paused and retried every ${Math.round(seconds / 60)} min (restart the factory to retry now). Fix the backend or \`${repo.base_branch}\`. Leave this ticket as it is. Further failures aren't commented.`,
+      `Builds for \`${repo.name}\` are paused and retried after ${duration(base)}, then less often (at most every ${duration(max)}). Restart the factory to retry now. Fix the environment or \`${repo.base_branch}\` and leave this ticket as it is. Further failures aren't commented.`,
     ].join("\n\n"),
   );
   hold.reported = true;

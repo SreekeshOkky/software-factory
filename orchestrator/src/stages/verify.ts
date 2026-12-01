@@ -7,6 +7,7 @@ import { LABELS, type RepoEntry } from "../config.js";
 import type { Issue } from "../trackers/index.js";
 import { log } from "../log.js";
 import { regressionPrompt, verifyPrompt } from "../prompts.js";
+import { inconclusive, toTestRun } from "../redgreen.js";
 import { loadRepoFactoryYml, type RepoFactoryYml } from "../repo.js";
 import { changedFiles, freshClone, git, install, pushBranch, removeDir, runTests, startApp, type RunningApp } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
@@ -118,7 +119,8 @@ async function regression(ctx: Ctx, repo: RepoEntry, issue: Issue, yml: RepoFact
   });
   ctx.state.update(issue.key, repo.name, { costUsd: res.costUsd ?? 0 });
   if (!(await changedFiles(dir, repo.base_branch)).length) return;
-  if ((await runTests(yml, dir)).code !== 0) throw new Error("regression suite does not pass");
+  const suite = toTestRun(await runTests(yml, dir));
+  if (suite.code !== 0 || inconclusive(suite)) throw new Error("regression suite does not pass");
   const host = hostFor(ctx, repo);
   if (!ctx.env.dryRun) await pushBranch(dir, host.remote(repo), branch);
   const pr = await host.createPr(repo, {

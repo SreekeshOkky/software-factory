@@ -1,6 +1,6 @@
 // Poll loop. Each tick, for each repo: close merged PRs, verify Done tickets,
 // review open PRs, then build at most one new ticket (none while the repo's
-// preflight is failing). Strictly sequential:
+// builds are held after a failed preflight). Strictly sequential:
 // previews share state (one dev server port, one QA dataset).
 import { join } from "node:path";
 import { LABELS, loadEnv, loadFactoryConfig, type RepoEntry } from "./config.js";
@@ -40,12 +40,13 @@ async function runStage(ctx: Ctx, name: string, stage: Stage, repo: RepoEntry, k
     if (tracked) await cleanWorkspaces(ctx, repo, key, name);
   } catch (e) {
     if (e instanceof PreflightFailed) {
+      if (e.cause) log.error(e.cause);
       await holdBuilds(ctx, issue, repo, e.message).catch((err) => log.error("failed to report the preflight", err));
       return;
     }
     const reason = e instanceof Blocked ? e.message : `Unexpected error: \`${e instanceof Error ? e.message : String(e)}\``;
     if (!(e instanceof Blocked)) log.error(e);
-    // Block on every failure so a broken ticket can't burn tokens in a loop.
+    // Block on every other failure so a broken ticket can't burn tokens in a loop.
     await block(ctx, issue, repo, name, reason, cleanup).catch((err) => log.error("failed to mark blocked", err));
   } finally {
     if (tracked) ctx.state.update(key, repo.name, { stage: undefined, step: undefined });

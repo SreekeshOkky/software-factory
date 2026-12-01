@@ -12,8 +12,10 @@ export interface RunResult {
   code: number;
   stdout: string;
   stderr: string;
-  /** The run hit `timeoutMs` and was killed, so its exit code says nothing about the command. */
+  /** The command was still running at `timeoutMs` and was killed, so its exit code says nothing about it. */
   timedOut: boolean;
+  /** The signal that ended the process, if one did. `code` is 1 then. */
+  signal: NodeJS.Signals | null;
 }
 
 export interface RunOptions {
@@ -86,15 +88,16 @@ function collect(child: ChildProcess, o: RunOptions, resolve: (r: RunResult) => 
   child.stderr!.on("data", (d: Buffer) => (stderr = (stderr + d.toString()).slice(-tail)));
   const timer = o.timeoutMs
     ? setTimeout(() => {
-        timedOut = true;
+        // A command that already exited didn't time out, even if something it left running still holds its output open.
+        timedOut = child.exitCode === null && child.signalCode === null;
         child.kill("SIGKILL");
         if (o.asAgent) void killAgentProcesses("KILL");
       }, o.timeoutMs)
     : undefined;
   child.on("error", reject);
-  child.on("close", (code) => {
+  child.on("close", (code, signal) => {
     if (timer) clearTimeout(timer);
-    resolve({ code: code ?? 1, stdout, stderr, timedOut });
+    resolve({ code: code ?? 1, stdout, stderr, timedOut, signal });
   });
   if (o.input !== undefined) child.stdin!.end(o.input);
   else child.stdin!.end();
