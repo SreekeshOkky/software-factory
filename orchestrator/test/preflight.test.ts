@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runClaude } from "../src/claude.js";
 import { parseFactoryConfig } from "../src/config.js";
-import { run, sh } from "../src/exec.js";
+import { run } from "../src/exec.js";
 import { tick } from "../src/index.js";
 import { preflight, PreflightFailed } from "../src/preflight.js";
 import type { Ctx } from "../src/stages/context.js";
@@ -51,7 +51,9 @@ describe("exec timeouts", () => {
     expect(await run("false", [], { timeoutMs: 5000 })).toMatchObject({ timedOut: false, code: 1 });
   });
   it("doesn't flag a command that exited but left a process holding its output", async () => {
-    expect(await sh("sleep 1 & echo ok", { timeoutMs: 400 })).toMatchObject({ timedOut: false, code: 0 });
+    // No login shell: loading profiles can outlast a short timeout on a CI runner.
+    const r = await run("bash", ["-c", "sleep 3 & echo ok"], { timeoutMs: 2000 });
+    expect(r).toMatchObject({ timedOut: false, code: 0, stdout: "ok\n" });
   });
   it("reports the signal that ended a run", async () => {
     expect(await run("bash", ["-c", "kill -9 $$"])).toMatchObject({ timedOut: false, signal: "SIGKILL" });
