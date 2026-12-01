@@ -91,7 +91,8 @@ Picks tickets in **Done** that don't have `factory-verified`, `factory-verify-fa
 - The **ticket-verifier** gets only the ticket, the app's URL and `docs/app-navigation.md`. It sees no code, diff, PR or builder summary. It gives each criterion one verdict:
   - **PASS**: it saw the behaviour. Thin evidence counts as UNTESTABLE.
   - **FAIL**: it saw something else. A screenshot is attached.
-  - **UNTESTABLE**: the criterion is too vague, or it couldn't reach the state the criterion needs. It signs in only to the local app, with a seeded test user listed under "Test users" in `docs/app-navigation.md`. Without one, a login page stops it. The screenshot step at build time follows the same rule.
+  - **UNTESTABLE**: the criterion is too vague, or it couldn't reach the state the criterion needs.
+- The verifier signs in only to the local app, with a test user listed under "Test users" in `docs/app-navigation.md` (onboarding lists only seeded ones). Without one, criteria behind a login are UNTESTABLE. So are sign-up, password-reset and wrong-password criteria, since the agent never does those. The screenshot step at build time follows the same sign-in rules. It reads the doc from the base branch as it was before the builder ran; verify reads it from the base branch after the merge.
 - The factory posts a verdict table and the screenshots to Jira.
   - **Every criterion PASS:** adds `factory-verified`. If `regression_tests: true`, the builder also writes Playwright regression tests on `factory/KEY-regression`, and the factory opens a PR once the suite passes. If that step fails, it only logs a warning. The ticket stays verified.
   - **Anything else:** adds `factory-verify-failed`. This is **not** a block. The ticket stays in Done, and a human decides what to do next ([section 4](#4-resolving-review-and-verifier-comments)).

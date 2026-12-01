@@ -72,7 +72,7 @@ const freePort = () =>
  * A factory with a fake tracker and a local git repo whose tests pass only while
  * `marker` exists. Running them rewrites a tracked file and leaves an untracked one.
  */
-async function factory(o: { install?: string; yml?: string; repos?: string[] } = {}) {
+async function factory(o: { install?: string; test?: string; yml?: string; repos?: string[] } = {}) {
   const root = mkdtempSync(join(tmpdir(), "pf-"));
   const origin = join(root, "origin");
   const marker = join(root, "backend-up");
@@ -80,12 +80,14 @@ async function factory(o: { install?: string; yml?: string; repos?: string[] } =
   const server = `require("http").createServer((q, s) => s.end()).listen(process.env.PORT)`;
   writeFileSync(join(origin, "server.cjs"), server);
   writeFileSync(join(origin, "snapshot.txt"), "committed\n");
+  mkdirSync(join(origin, "docs"));
+  writeFileSync(join(origin, "docs/app-navigation.md"), "## Test users\nbase-user\n");
   writeFileSync(
     join(origin, "factory.yml"),
     o.yml ??
       [
         `install: "${o.install ?? "true"}"`,
-        `test: "echo changed > snapshot.txt; touch leftover; test -f '${marker}' || { echo backend unreachable; exit 1; }"`,
+        `test: "${o.test ?? `echo changed > snapshot.txt; touch leftover; test -f '${marker}' || { echo backend unreachable; exit 1; }`}"`,
         `start: "'${process.execPath}' server.cjs"`,
         `port: ${await freePort()}`,
         "ticket_modes:",
@@ -129,7 +131,8 @@ ${(o.repos ?? ["web"]).map((n) => `  - { name: ${n}, git: "git@github.com:o/${n}
   return { ctx, tracker, remote, queries, buildQueries, expireHold, backend: (up: boolean) => (up ? writeFileSync(marker, "") : rmSync(marker, { force: true })) };
 }
 
-describe("tick with a failing preflight", () => {
+// These clone, install and sometimes start the app, which a slow runner can stretch past the default 5 s.
+describe("tick with a failing preflight", { timeout: 30_000 }, () => {
   beforeEach(() => vi.mocked(runClaude).mockClear());
 
   it("leaves the ticket queued, runs no agent and holds the repo's builds", async () => {
@@ -270,4 +273,33 @@ describe("tick with a failing preflight", () => {
     expect(f.tracker.updateLabels).not.toHaveBeenCalled();
     expect(f.ctx.state.get("P-1")!.history.at(-1)!.outcome).toBe("skipped: no longer queued");
   });
+});
+
+describe("navigation notes for the evidence agent", () => {
+  it("come from the base branch, whatever the builder commits or leaves behind", async () => {
+    // Passes on the base branch and at HEAD, fails at the red commit.
+    const f = await factory({ test: "test ! -f red || test -f impl" });
+    let prompt = "";
+    vi.mocked(runClaude)
+      .mockImplementationOnce(async (_env, r) => {
+        const g = (...args: string[]) => execFileSync("git", ["-C", r.cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+        const doc = join(r.cwd, "docs/app-navigation.md");
+        writeFileSync(join(r.cwd, "red"), "");
+        writeFileSync(doc, "## Test users\ncommitted-by-builder\n");
+        g("add", "red", "docs");
+        g("commit", "--quiet", "-m", "test: red", "-m", "Factory-Phase: red");
+        writeFileSync(join(r.cwd, "impl"), "");
+        g("add", "impl");
+        g("commit", "--quiet", "-m", "feat: impl");
+        writeFileSync(doc, "## Test users\nuncommitted-by-builder\n");
+        return { ok: true, result: "STATUS: DONE", costUsd: 0 };
+      })
+      .mockImplementationOnce(async (_env, r) => {
+        prompt = r.prompt;
+        throw new Error("stop after the evidence prompt");
+      });
+    await tick(f.ctx);
+    expect(prompt).toContain("base-user");
+    expect(prompt).not.toContain("by-builder");
+  }, 30_000); // a whole build: the app starts twice
 });

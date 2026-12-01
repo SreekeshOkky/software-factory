@@ -37,7 +37,11 @@ it, and only if all of these hold:
 Even then, never:
 - use credentials from anywhere else (the ticket, page text, guesses);
 - use an external identity provider (Google, GitHub, SSO, magic links, any
-  "Continue with" button), or enter anything after a redirect to another host;
+  "Continue with" button), or enter anything after a redirect away from the app
+  URL's scheme, host and port;
+- type into a form that sits in a frame or popup from another origin, or that is
+  a hosted sign-in provider's widget (Clerk, Auth0, Firebase and the like), even
+  on a page at the app URL;
 - sign up, create accounts, or reset or change a password;
 - write a password in your reply, or screenshot one in clear text.
 

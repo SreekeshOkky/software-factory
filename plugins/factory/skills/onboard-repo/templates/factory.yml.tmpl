@@ -27,7 +27,8 @@ start: "{{START}}"                # e.g. npm run build && npm run preview -- --p
 port: {{PORT}}
 ready_path: "{{READY_PATH}}"      # e.g. /
 
-# Map of the running app for the verifier agent (who reads no source code).
+# Map of the running app and its test users, for the screenshot and verifier
+# agents (which read no source code).
 navigation_doc: docs/app-navigation.md
 
 # Globs the factory must never change. A PR touching any of these is blocked

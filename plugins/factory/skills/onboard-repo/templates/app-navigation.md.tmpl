@@ -1,8 +1,8 @@
 # App navigation
 
-For the factory's verifier agent, which checks acceptance criteria in a real
-browser and reads no source code. Keep it current when routes or persistent UI
-change.
+For the factory's browser agents (screenshot and verifier), which use the running
+app and read no source code. They sign in with the accounts under "Test users".
+Keep it current when routes, persistent UI or test users change.
 
 - **Base URL:** `http://localhost:{{PORT}}` (started with `factory.yml` `start`)
 - **URL rules:** {{trailing slash? locale prefixes? which routes need sign-in?}}
@@ -12,8 +12,8 @@ change.
 ## Test users
 Seeded local accounts that the factory's browser agents may sign in with, and
 only on the local app. Fixed test values only: never a real account or password,
-or one that works on a hosted environment. With no such user, replace everything
-below with `None.` and the agents won't sign in.
+or one that works on a hosted environment. With no such user, replace the two
+bullets and the table in this section with `None.` and the agents won't sign in.
 
 - **Sign-in page:** `{{PATH}}` · {{fields, submit control, how to tell it worked, how to sign out}}
 - **Created by:** {{seed script or fixture that `start` runs}}
