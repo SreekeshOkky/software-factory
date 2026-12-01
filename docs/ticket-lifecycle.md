@@ -77,7 +77,7 @@ Picks tickets in **Done** that don't have `factory-verified`, `factory-verify-fa
 - The **ticket-verifier** gets only the ticket, the app's URL and `docs/app-navigation.md`. It sees no code, diff, PR or builder summary. It gives each criterion one verdict:
   - **PASS**: it saw the behaviour. Thin evidence counts as UNTESTABLE.
   - **FAIL**: it saw something else. A screenshot is attached.
-  - **UNTESTABLE**: the criterion is too vague, or it couldn't reach the state the criterion needs. A login page also stops it, because it never logs in.
+  - **UNTESTABLE**: the criterion is too vague, or it couldn't reach the state the criterion needs. It signs in only to the local app, with a seeded test user listed under "Test users" in `docs/app-navigation.md`. Without one, a login page stops it. The screenshot step at build time follows the same rule.
 - The factory posts a verdict table and the screenshots to Jira.
   - **Every criterion PASS:** adds `factory-verified`. If `regression_tests: true`, the builder also writes Playwright regression tests on `factory/KEY-regression`, and the factory opens a PR once the suite passes. If that step fails, it only logs a warning. The ticket stays verified.
   - **Anything else:** adds `factory-verify-failed`. This is **not** a block. The ticket stays in Done, and a human decides what to do next ([section 4](#4-resolving-review-and-verifier-comments)).
@@ -117,7 +117,7 @@ The code is already on the base branch, so there's no PR left to fix.
 | FAIL, behaviour really wrong | A bug the tests didn't catch | Fix it in a new ticket or PR, or [rebuild the ticket](#5-how-to-retrigger). The builder starts from the base branch, which already has the merged change. |
 | FAIL, but the app is right | The description is outdated (for example, changes agreed only in comments) | Update the description, then remove `factory-verify-failed` to verify again. |
 | UNTESTABLE, wording | The criterion is too vague to check | Reword it in the description, then remove `factory-verify-failed`. |
-| UNTESTABLE, couldn't reach the state | Missing navigation notes, seed data, or a login wall | Fix `docs/app-navigation.md` or the seed data in the target repo, then remove `factory-verify-failed`. |
+| UNTESTABLE, couldn't reach the state | Missing navigation notes or seed data, or a login wall with no working test user | Fix `docs/app-navigation.md` (including "Test users") or the seed data in the target repo, then remove `factory-verify-failed`. |
 | FAIL or UNTESTABLE, environment problem | The app was slow, or a page was flaky | Remove `factory-verify-failed` to try again. |
 
 ## 5. How to retrigger

@@ -144,6 +144,21 @@ is a contract with the orchestrator. **Don't rename, drop or add top-level keys.
 - `protected_paths`: from survey item 10, plus `.env*`.
 - `commit_style.prefixes`: from survey item 8, most used first.
 
+**"Test users" in `docs/app-navigation.md`.** The verifier and the screenshot
+agent sign in only with accounts listed in that section. Without one, signed-in
+criteria end as UNTESTABLE.
+- List a user only if the repo's own seed creates it in a local backend when
+  `start` runs. These fixed test values belong in the doc; they are not secrets.
+- Never list a real account, a password used anywhere else, a value read from
+  `.env`, or a user of a hosted environment. If you can't tell whether a
+  backend or an account is local, leave it out and ask.
+- Add one user per role that sees different screens.
+- Sign in with each user against the running app before listing it.
+- Write `None.` if no user qualifies, including when sign-in needs an external
+  identity provider or happens on another host. Say in the PR which screens
+  the agents can't reach. Don't add seed users or an auth bypass to the app
+  without asking.
+
 `docs/app-navigation.md`: fill `templates/app-navigation.md.tmpl` for the
 verifier, who reads **no source code**. Start the app (`start`) and crawl:
 list every route from the router/pages dir and the sitemap, `curl` each, and

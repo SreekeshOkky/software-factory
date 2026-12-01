@@ -5,9 +5,22 @@ browser and reads no source code. Keep it current when routes or persistent UI
 change.
 
 - **Base URL:** `http://localhost:{{PORT}}` (started with `factory.yml` `start`)
-- **URL rules:** {{trailing slash? locale prefixes? auth?}}
+- **URL rules:** {{trailing slash? locale prefixes? which routes need sign-in?}}
 - **Viewports:** desktop ≥ {{DESKTOP_BP}}; mobile ≤ {{MOBILE_BP}} {{what changes}}
 - **Theme:** {{how to toggle; how to tell which is active}}
+
+## Test users
+Seeded local accounts that the factory's browser agents may sign in with, and
+only on the local app. Fixed test values only: never a real account or password,
+or one that works on a hosted environment. With no such user, replace everything
+below with `None.` and the agents won't sign in.
+
+- **Sign-in page:** `{{PATH}}` · {{fields, submit control, how to tell it worked, how to sign out}}
+- **Created by:** {{seed script or fixture that `start` runs}}
+
+| Role | Username | Password | What it can reach |
+|---|---|---|---|
+| {{role}} | `{{username}}` | `{{password}}` | {{screens only this role sees}} |
 
 ## Routes
 | Path | What it shows | How to reach it |

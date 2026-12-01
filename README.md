@@ -11,7 +11,7 @@ Jira verdict table ◀── verify in browser ◀── Jira "Done" ◀── h
 The factory works with any repo. Everything repo-specific lives in the target repo, in files the **`onboard-repo`** skill writes:
 - `CLAUDE.md`: project rules
 - `factory.yml`: commands and ticket modes (see [the contract](#factoryyml-per-repo))
-- `docs/app-navigation.md`: navigation notes for the verifier
+- `docs/app-navigation.md`: navigation notes and local test users for the browser agents
 - a test harness
 
 Agents only write code, comments and verdicts. Plain TypeScript code makes every workflow decision: Jira transitions, labels, comments, pushes and PRs.
@@ -72,6 +72,7 @@ How the separation holds:
 - Agents have unrestricted outbound network access, so they could send repo contents elsewhere. Use an egress proxy if that matters to you.
 - The agent can read its own Claude token.
 - If Rovo MCP is on, the builder's MCP config holds the Jira credentials for the length of its run.
+- The screenshot and verifier agents sign in to the local app with the test users in `docs/app-navigation.md`. Only their instructions limit this; the browser doesn't enforce it. Screenshots of signed-in pages go to the PR and the ticket, so seed fake data only.
 - Commands in `factory.yml` run as `agent` and are trusted, because a human reviews them in the onboarding PR.
 
 ## Setup
