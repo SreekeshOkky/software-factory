@@ -76,6 +76,7 @@ How the separation holds:
 - **Running agent commands:** the factory starts them with `sudo -u agent /usr/local/bin/agent-exec`. sudo resets the environment, and that one rule is all the factory may run as `agent`. The agent itself can't use sudo.
 - **The tokens:** a different uid can't read the orchestrator's `/proc/<pid>/environ`, so the agent can't see the factory's tokens.
 - **Cloning:** the factory clones from the code host, then the agent clones that local copy, so the agent's repo never had the token. The token reaches only the factory's own `git clone` and `git push`, as environment variables (no git config file holds it).
+- **Workspace files:** whatever the factory itself reads or writes under `/work` (`factory.yml`, the navigation doc, screenshots) goes through `orchestrator/src/safe-fs.ts`, which refuses symlinks and paths that leave the workspace, so a repo or an agent can't point it at the factory's own files. Screenshots are copied into `/data` first and attached from there.
 - **Pushing:** the agent exports its branch as a `git bundle`. The factory fetches the bundle into its own clean repo and pushes from there, so hooks or config planted in the agent's `.git` never run with the token. Only `factory/*` branches can be pushed.
 - **Protected paths:** `.env`, `.env.*` and `factory.yml` are always protected, on top of the repo's own `protected_paths`.
 
@@ -196,7 +197,7 @@ The only thing the factory knows about a repo. `onboard-repo` writes it from [th
 | `test` | The one command that gates the preflight and decides red/green. It must not need secrets or internet access. A local backend from `services/` is allowed. |
 | `start` | Build and serve the production app on `port`, in the foreground. The preflight also runs it, before each build. |
 | `port`, `ready_path` | Where the app listens, and the path polled until it answers (default `/`) |
-| `navigation_doc` | Notes and test users for the screenshot and verifier agents (default `docs/app-navigation.md`). The screenshot step reads it from the base branch. |
+| `navigation_doc` | Notes and test users for the screenshot and verifier agents (default `docs/app-navigation.md`). Read from the base branch. It must be a regular file inside the repo: no symlinks, absolute paths or `..` out of it. The same applies to `factory.yml` itself. |
 | `protected_paths` | Globs the builder must not change. `.env*` and `factory.yml` are always added. |
 | `commit_style` | `prefixes` the builder uses, and a `trailer` (default `Jira: {KEY}`) |
 | `ticket_modes` | Red-test recipes. The first non-default mode whose `match.labels` or `match.issue_types` hits the ticket wins; otherwise `default`, which is required. |
@@ -258,6 +259,7 @@ Layout:
 - `claude.ts`: the agent runner
 - `prompts.ts`: what each agent is told
 - `workspace.ts`, `exec.ts`: clones, pushes, the app process and the `agent` user boundary
+- `safe-fs.ts`: the factory's own reads and writes of workspace files
 - `state.ts`, `status.ts`, `log.ts`: progress tracking and the `status` command
 - `orchestrator/test/`: unit tests (vitest)
 - `services/`: optional backend stacks (compose files) for target repos

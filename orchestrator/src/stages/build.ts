@@ -1,6 +1,6 @@
 // To Do -> preflight -> In Progress -> (red, green, evidence) -> PR -> In Review.
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, existsSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
 import { runClaude } from "../claude.js";
 import { LABELS, type RepoEntry } from "../config.js";
 import type { Issue } from "../trackers/index.js";
@@ -9,6 +9,7 @@ import { holdOnError, preflight } from "../preflight.js";
 import { buildPrompt, evidencePrompt } from "../prompts.js";
 import { agentStatus, checkRedGreen, section, toTestRun } from "../redgreen.js";
 import { loadRepoFactoryYml, protectedViolations, selectMode } from "../repo.js";
+import { readWorkspaceText, snapshotPngs, writeWorkspaceFile } from "../safe-fs.js";
 import { killAgentProcesses } from "../exec.js";
 import { branchFor, changedFiles, freshClone, git, install, pushBranch, redCommits, removeDir, resetTree, runTests, startApp } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
@@ -46,9 +47,12 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
   mkdirSync(evidenceDir, { recursive: true });
 
   step(`cloning ${repo.base_branch}`);
-  const yml = await holdOnError(async () => {
+  const { yml, nav } = await holdOnError(async () => {
     await freshClone(host.remote(repo), dir, repo.base_branch);
-    return loadRepoFactoryYml(dir);
+    const yml = loadRepoFactoryYml(dir);
+    // The navigation notes name the accounts the evidence agent may sign in with,
+    // so they are read from the base branch before any repo code or agent runs.
+    return { yml, nav: (yml && readWorkspaceText(dir, yml.navigation_doc)) || "" };
   });
   if (!yml) throw new Blocked(`\`${repo.name}\` has no factory.yml on \`${repo.base_branch}\`, so it isn't onboarded. Run the onboard-repo skill on it first.`);
   await git(dir, "checkout", "-b", branch);
@@ -93,10 +97,6 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
     key,
     `**Factory started building** on branch \`${branch}\`. It will write failing tests first, then the implementation, then open a PR. Labels on this ticket show the current stage.`,
   );
-
-  // The navigation notes name the accounts the evidence agent may sign in with,
-  // so they are read from the base branch before the builder can touch them.
-  const nav = existsSync(join(dir, yml.navigation_doc)) ? readFileSync(join(dir, yml.navigation_doc), "utf8") : "";
 
   // 1. Build: red, green, refactor.
   const mode = selectMode(yml, issue);
@@ -175,11 +175,13 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
     await app.stop();
   }
 
-  const pngs = existsSync(shotsDir) ? readdirSync(shotsDir, { recursive: true }).map(String).filter((f) => f.endsWith(".png")) : [];
+  // The agent user owns what is in the shots dir, so only copies made now are used from here on.
+  const snapshot = join(env.dataDir, "tmp", `${repo.name}-${key}-build-shots`);
+  const { files: pngs, skipped } = snapshotPngs(shotsDir, snapshot);
+  if (skipped.length) log.warn(`${key}: ignored screenshots that aren't plain files: ${skipped.join(", ")}`);
   const evidenceRel = `.factory/evidence/${key}`;
   if (pngs.length) {
-    mkdirSync(join(dir, evidenceRel), { recursive: true });
-    for (const f of pngs) copyFileSync(join(shotsDir, f), join(dir, evidenceRel, f.split("/").pop()!));
+    for (const f of pngs) writeWorkspaceFile(dir, join(evidenceRel, basename(f)), readFileSync(join(snapshot, f)));
     await git(dir, "add", evidenceRel);
     await git(dir, "commit", "-m", `docs: add screenshots for ${key}`, "-m", `Factory-Phase: evidence\n${yml.commit_style.trailer.replace("{KEY}", key)}`);
   }
@@ -187,7 +189,7 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
   // 4. Push and open the PR.
   step("pushing and opening the PR");
   if (!env.dryRun) await pushBranch(dir, host.remote(repo), branch);
-  const names = pngs.map((f) => f.split("/").pop()!);
+  const names = pngs.map((f) => basename(f));
   const imgs = names.map((n) => `![${n}](${host.fileUrl(repo, branch, `${evidenceRel}/${n}`)})`).join("\n");
   const body = [
     `Implements [${key}](${issue.url}): ${issue.summary}`,
@@ -216,7 +218,7 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
 
   // 5. Ticket: screenshots, comment, status, labels.
   step("updating the ticket");
-  await tracker.attach(key, pngs.map((f) => join(shotsDir, f)));
+  await tracker.attach(key, pngs.map((f) => join(snapshot, f)));
   await tracker.comment(
     key,
     [
@@ -230,5 +232,6 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
   );
   if (cfg.statuses.review) await tracker.transitionTo(key, cfg.statuses.review);
   await tracker.updateLabels(key, [LABELS.prOpen], [LABELS.building]);
+  rmSync(snapshot, { recursive: true, force: true });
   log.info(`${key}: PR ${pr.url}`);
 }

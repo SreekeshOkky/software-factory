@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,7 +73,7 @@ const freePort = () =>
  * `marker` exists. Running them rewrites a tracked file and leaves an untracked one.
  */
 async function factory(o: { install?: string; test?: string; yml?: string; repos?: string[] } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "pf-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pf-")));
   const origin = join(root, "origin");
   const marker = join(root, "backend-up");
   mkdirSync(origin);

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { LABELS, loadEnv, loadFactoryConfig, type RepoEntry } from "./config.js";
 import { log } from "./log.js";
 import { PreflightFailed } from "./preflight.js";
+import { UnsafePath } from "./safe-fs.js";
 import { StateStore } from "./state.js";
 import { buildStage } from "./stages/build.js";
 import { closeStage } from "./stages/close.js";
@@ -15,7 +16,7 @@ import { specStage } from "./stages/spec.js";
 import { verifyStage } from "./stages/verify.js";
 import { createCodeHosts } from "./hosts/index.js";
 import { createTrackers, type Issue } from "./trackers/index.js";
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { removeDir } from "./workspace.js";
 
 async function cleanWorkspaces(ctx: Ctx, repo: RepoEntry, key: string, stage: string) {
@@ -48,8 +49,9 @@ async function runStage(ctx: Ctx, name: string, stage: Stage, repo: RepoEntry, k
       await holdBuilds(ctx, issue, repo, e.message).catch((err) => log.error("failed to report the preflight", err));
       return;
     }
-    const reason = e instanceof Blocked ? e.message : `Unexpected error: \`${e instanceof Error ? e.message : String(e)}\``;
-    if (!(e instanceof Blocked)) log.error(e);
+    const expected = e instanceof Blocked || e instanceof UnsafePath;
+    const reason = expected ? e.message : `Unexpected error: \`${e instanceof Error ? e.message : String(e)}\``;
+    if (!expected) log.error(e);
     // Block on every other failure so a broken ticket can't burn tokens in a loop.
     await block(ctx, issue, repo, name, reason, cleanup).catch((err) => log.error("failed to mark blocked", err));
   } finally {
@@ -84,6 +86,9 @@ async function main() {
   process.umask(0o002);
   const cfg = loadFactoryConfig();
   const env = loadEnv();
+  // Workspace paths are checked for symlinks (see safe-fs.ts), so start from the real one.
+  mkdirSync(env.workDir, { recursive: true });
+  env.workDir = realpathSync(env.workDir);
   const tmpDir = join(env.dataDir, "tmp");
   mkdirSync(tmpDir, { recursive: true });
   const ctx: Ctx = {
