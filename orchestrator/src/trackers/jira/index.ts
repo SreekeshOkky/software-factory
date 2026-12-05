@@ -217,8 +217,13 @@ const notLabels = (...l: string[]) => `labels not in (${l.map((x) => `"${x}"`).j
 
 export function jqlFor(cfg: FactoryConfig, repo: RepoEntry, L: Labels): Record<Queue, string> {
   const s = scope(cfg, repo);
+  const todo = `${s} AND status = "${cfg.statuses.todo}"`;
+  const byPriority = "ORDER BY priority DESC, created ASC";
+  const specGate = cfg.spec_review === "required" ? ` AND labels = "${L.specOk}"` : "";
+  const buildSkips = cfg.spec_review === "required" ? [L.building, L.prOpen, L.blocked, L.specNeedsWork] : [L.building, L.prOpen, L.blocked];
   return {
-    toBuild: `${s} AND status = "${cfg.statuses.todo}" AND ${notLabels(L.building, L.prOpen, L.blocked)} ORDER BY priority DESC, created ASC`,
+    toSpec: `${todo} AND ${notLabels(L.building, L.prOpen, L.blocked)} ${byPriority}`,
+    toBuild: `${todo}${specGate} AND ${notLabels(...buildSkips)} ${byPriority}`,
     toReview: `${s} AND labels = "${L.prOpen}" AND ${notLabels(L.reviewed, L.merged, L.blocked)} ORDER BY updated ASC`,
     toClose: `${s} AND labels = "${L.prOpen}" AND ${notLabels(L.merged, L.blocked)} AND status != "${cfg.statuses.done}"`,
     toVerify: `${s} AND status = "${cfg.statuses.done}" AND ${notLabels(L.verified, L.verifyFailed, L.blocked)} ORDER BY resolved ASC`,

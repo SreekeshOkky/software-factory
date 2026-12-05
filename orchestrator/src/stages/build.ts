@@ -12,6 +12,23 @@ import { loadRepoFactoryYml, protectedViolations, selectMode } from "../repo.js"
 import { killAgentProcesses } from "../exec.js";
 import { branchFor, changedFiles, freshClone, git, install, pushBranch, redCommits, removeDir, resetTree, runTests, startApp } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
+import { specHash } from "./spec.js";
+
+/**
+ * With `spec_review: required`, builds only a ticket whose current text passed the spec review.
+ * The queue already filters on labels; this rechecks the freshly fetched ticket, because tracker
+ * search can lag a label change, and the text may have changed since the review.
+ */
+export function specCleared(ctx: Pick<Ctx, "cfg" | "state">, repo: RepoEntry, issue: Issue): boolean {
+  if (ctx.cfg.spec_review !== "required") return true;
+  if (!issue.labels.includes(LABELS.specOk) || issue.labels.includes(LABELS.specNeedsWork)) return false;
+  const seen = ctx.state.get(issue.key)?.specHash;
+  if (seen && seen !== specHash(issue)) {
+    log.info(`${issue.key}: description changed since the spec review; waiting for a new one`);
+    return false;
+  }
+  return true;
+}
 
 export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Promise<void> {
   const { cfg, env, state } = ctx;
@@ -19,6 +36,8 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
   const tracker = trackerFor(ctx, repo);
   const key = queued.key;
   const branch = branchFor(key);
+
+  if (!specCleared(ctx, repo, queued)) return;
 
   const step = (s: string) => state.step(key, repo.name, "build", s);
   const dir = workDirFor(ctx, repo, key, "build");
@@ -61,7 +80,7 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
   // The preflight can take a long time: build only what is still queued, as it reads now.
   const stillQueued = (await tracker.find("toBuild", repo)).includes(key);
   const issue = stillQueued ? await tracker.getIssue(key) : undefined;
-  if (!issue || ctx.trackers.route(tracker, issue)?.name !== repo.name) {
+  if (!issue || ctx.trackers.route(tracker, issue)?.name !== repo.name || !specCleared(ctx, repo, issue)) {
     log.info(`${key}: left the build queue during the preflight, so it isn't built`);
     state.update(key, repo.name, {}, { stage: "build", outcome: "skipped: no longer queued" });
     return;

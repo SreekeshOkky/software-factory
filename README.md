@@ -3,7 +3,7 @@
 A Docker container that takes work from Jira and drives it through to a verified feature, using Claude Code agents.
 
 ```
-Jira "To Do" ──▶ build (red → green → screenshots) ──▶ PR + Jira update ──▶ review agent comments
+Jira "To Do" ──▶ spec review (optional) ──▶ build (red → green → screenshots) ──▶ PR + Jira update ──▶ review agent comments
                                                                                    │
 Jira verdict table ◀── verify in browser ◀── Jira "Done" ◀── human merges the PR ◀──┘
 ```
@@ -18,10 +18,11 @@ Agents only write code, comments and verdicts. Plain TypeScript code makes every
 
 ## How a ticket flows
 
-Every poll (60s by default), for each repo, the factory runs these stages in order: close merged PRs, verify Done tickets, review open PRs, then build **at most one** new ticket. Stages run one at a time, and each gets a fresh clone of the repo.
+Every poll (60s by default), for each repo, the factory runs these stages in order: close merged PRs, verify Done tickets, review open PRs, spec-review To Do tickets (if `spec_review` is on), then build **at most one** new ticket. Stages run one at a time, and each gets a fresh clone of the repo.
 
 | Trigger | What happens | Who decides |
 | --- | --- | --- |
+| Ticket in **To Do** with label `factory-enabled`, when `spec_review` is `advisory` or `required` | The `ticket-spec-reviewer` agent reads the ticket and the repo (read-only) and checks that there are numbered acceptance criteria, that each one can be checked in a browser without logging in, and that the ticket fits the repo. The factory comments the verdict and adds `factory-spec-ok` or `factory-spec-needs-work`. With `required`, only `factory-spec-ok` tickets are built. A ticket is checked again whenever its summary or description changes. | The agent advises. With `required`, you override by swapping the labels. |
 | Ticket in **To Do** with label `factory-enabled` (highest priority, then oldest, first) | If the repo has no `factory.yml`, the ticket is blocked as not onboarded. A [preflight](#preflight) installs, tests and starts the untouched base branch, and only then does the ticket move to In Progress. The builder works on a fresh branch `factory/KEY` and commits failing tests (`Factory-Phase: red`), then the implementation. The factory then **checks the TDD claim itself**: exactly one red commit, tests must fail at it and pass at HEAD (a run that times out, is killed or can't execute counts as neither), and no protected path may change. If tests from the red commit were edited later, the PR and Jira comment flag it for a human. The factory starts the app, the `evidence-capture` agent screenshots each criterion, and the factory opens a PR. The screenshots are attached to Jira, and the ticket moves to In Review. | Code. The agent only writes code. |
 | PR open | The `pr-reviewer` agent reads the ticket, the diff and CLAUDE.md. It returns comments and a criteria-coverage table as JSON, which the factory posts as a `COMMENT` review. Comments on lines outside the diff go into the review body. | The agent comments. It never approves. |
 | PR **merged** by you | The ticket moves to **Done**. A PR closed without merging blocks the ticket. | You |
@@ -29,7 +30,7 @@ Every poll (60s by default), for each repo, the factory runs these stages in ord
 
 Any `factory-enabled` ticket in Done gets verified, including one you moved there by hand.
 
-Labels track progress: `factory-building` → `factory-pr-open` → `factory-reviewed` → `factory-merged` → `factory-verified` (or `factory-verify-failed`).
+Labels track progress: (`factory-spec-ok`) → `factory-building` → `factory-pr-open` → `factory-reviewed` → `factory-merged` → `factory-verified` (or `factory-verify-failed`).
 
 Any failure, except a failed [preflight](#preflight), adds **`factory-blocked`** with a Jira comment explaining why. Examples: not onboarded, no red commit or more than one, tests passing at red or failing at HEAD, a protected-path change, the app not starting, an agent giving up, or unparseable agent output.
 
@@ -52,6 +53,7 @@ For every case (what the agents read from a ticket, every block reason, handling
 
 | Agent | Runs in | Tools | Can't |
 | --- | --- | --- | --- |
+| `ticket-spec-reviewer` | A clone of the base branch | Read/Grep/Glob | Run commands, edit the ticket (the factory comments for it) |
 | `ticket-builder` | The clone, on `factory/KEY` | Read/Edit/Write/Bash/Grep/Glob, the `red-green` skill, Playwright, and the tracker's MCP server if it has one (Rovo for Jira, if enabled) | `git push`, `gh`, `npm publish`, `vercel` and reading `.env*` are denied. It has no code-host or tracker token in its environment, and a protected-path change blocks the ticket. |
 | `evidence-capture` | An empty screenshots directory | Playwright only | Edit anything |
 | `pr-reviewer` | A clone of the PR branch | Read/Grep/Glob | Run commands, post anything (the factory posts for it) |
@@ -171,8 +173,9 @@ Mounted read-only into the container, so edits need only a restart.
 | `preflight_retry_seconds` | `900` | How long a repo's builds pause after a failed [preflight](#preflight). Doubles while it keeps failing, up to an hour |
 | `statuses.todo` / `in_progress` / `review` / `done` | (required, `review` optional) | Exact status names in your Jira workflow |
 | `enable_label` | `factory-enabled` | Only tickets with this label are touched |
-| `max_turns.build` / `evidence` / `review` / `verify` | `150` / `40` / `40` / `60` | Turn budget per agent run |
-| `models.build` / `review` / `verify` | `opus` / `opus` / `sonnet` | `claude --model` alias per role. The evidence agent uses `verify`; regression tests use `build`. |
+| `spec_review` | `off` | Spec review before build. `advisory` comments on weak tickets but builds them anyway. `required` builds only tickets labelled `factory-spec-ok`. |
+| `max_turns.spec` / `build` / `evidence` / `review` / `verify` | `30` / `150` / `40` / `40` / `60` | Turn budget per agent run |
+| `models.spec` / `build` / `review` / `verify` | `sonnet` / `opus` / `opus` / `sonnet` | `claude --model` alias per role. The evidence agent uses `verify`; regression tests use `build`. |
 | `regression_tests` | `false` | Open a Playwright regression-test PR after a fully passing verification |
 | `repos[]` | (at least one) | `name`, `git`, `base_branch` (default `main`), `tracker` and `host` |
 | `repos[].host` | inferred for `github.com` | `type` (the code host: `github`) plus that host's options. Required when the git URL isn't on a known hostname. |
