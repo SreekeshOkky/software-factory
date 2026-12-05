@@ -62,7 +62,7 @@ All of it is in [`types.ts`](../orchestrator/src/trackers/types.ts). Workflow de
 | `describe(repo)` | Return a short label for the startup log, e.g. `linear:WEB`. |
 | `agentMcpServers()` | Optional. Return the MCP servers to give the builder, e.g. Jira's Rovo. Their tools are allowed as `mcp__<name>__*`; nothing else needs to list them (the builder's agent file deliberately has no `tools:` list, which would hide them). |
 
-### The four queues
+### The queues
 
 Each poll goes through the queues in this order for each repo. Every query is limited to the repo's scope and the `enable_label`, and skips anything labelled `factory-blocked`.
 
@@ -71,7 +71,8 @@ Each poll goes through the queues in this order for each repo. Every query is li
 | `toClose` | Labelled `factory-pr-open`, not `factory-merged`, and status not `done` | any |
 | `toVerify` | Status `done`, not `factory-verified` and not `factory-verify-failed` | oldest resolved first |
 | `toReview` | Labelled `factory-pr-open`, not `factory-reviewed` and not `factory-merged` | least recently updated first |
-| `toBuild` | Status `todo`, not `factory-building` and not `factory-pr-open` | highest priority, then oldest |
+| `toSpec` | Status `todo`, not `factory-building` and not `factory-pr-open`. Only used when `spec_review` isn't `off`. It may return tickets already checked: the stage skips them unless their text changed. | highest priority, then oldest |
+| `toBuild` | Status `todo`, not `factory-building` and not `factory-pr-open`. With `spec_review: required`, also labelled `factory-spec-ok` and not `factory-spec-needs-work`. | highest priority, then oldest |
 
 If the tracker can't filter on the server, fetch the candidates and filter them in code. Getting these queries wrong is the main way a tracker breaks the factory: a ticket that keeps matching `toBuild` gets rebuilt every poll and burns tokens.
 
@@ -101,6 +102,7 @@ Use a fake `fetchImpl` (or your SDK's equivalent), as `tracker-jira.test.ts` doe
 
 - [ ] Each `find` queue includes the repo scope and the `enable_label`, and excludes `factory-blocked` and the queue's done labels.
 - [ ] `toBuild` never returns a ticket that is `factory-building` or `factory-pr-open`.
+- [ ] With `spec_review: required`, `toBuild` only returns `factory-spec-ok` tickets without `factory-spec-needs-work`.
 - [ ] `transitionTo` returns `false` when the status can't be reached.
 - [ ] Dry run makes no write calls.
 - [ ] Retries: a network error, then a 5xx, then success. It gives up with a short message, and doesn't retry 4xx.

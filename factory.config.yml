@@ -20,8 +20,16 @@ statuses:
 # grabs a ticket by surprise.
 enable_label: factory-enabled
 
+# Spec review before build: a read-only agent checks each To Do ticket for
+# clear, browser-checkable acceptance criteria and comments its verdict.
+#   off      - no check
+#   advisory - comment on weak tickets, build them anyway
+#   required - build only tickets labelled factory-spec-ok
+spec_review: required
+
 # Turn budgets per headless claude run.
 max_turns:
+  spec: 30
   build: 150
   evidence: 40
   review: 40
@@ -29,6 +37,7 @@ max_turns:
 
 # Model per agent role (aliases accepted by `claude --model`).
 models:
+  spec: sonnet
   build: opus
   review: opus
   verify: sonnet

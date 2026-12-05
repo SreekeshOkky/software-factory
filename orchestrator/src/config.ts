@@ -49,8 +49,15 @@ export const FactoryConfigSchema = z.object({
     done: z.string(),
   }),
   enable_label: z.string().default("factory-enabled"),
+  /**
+   * Spec review before build. `off`: no check. `advisory`: comment on weak
+   * tickets but build them anyway. `required`: build only tickets labelled
+   * `factory-spec-ok`.
+   */
+  spec_review: z.enum(["off", "advisory", "required"]).default("off"),
   max_turns: z
     .object({
+      spec: z.number().int().positive().default(30),
       build: z.number().int().positive().default(150),
       evidence: z.number().int().positive().default(40),
       review: z.number().int().positive().default(40),
@@ -59,6 +66,7 @@ export const FactoryConfigSchema = z.object({
     .default({}),
   models: z
     .object({
+      spec: z.string().default("sonnet"),
       build: z.string().default("opus"),
       review: z.string().default("opus"),
       verify: z.string().default("sonnet"),

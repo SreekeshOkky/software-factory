@@ -5,8 +5,9 @@ This page follows one ticket from **To Do** to a verified feature. It covers eve
 ```
              ┌──────────── factory-blocked (any stage) ◀────────────┐
              │                                                       │
- To Do ──▶ BUILD ──▶ PR open ──▶ REVIEW ──▶ human merges ──▶ CLOSE ──▶ Done ──▶ VERIFY
- (you)     In Progress           comments    (you)          ticket → Done        │
+ To Do ──▶ SPEC ──▶ BUILD ──▶ PR open ──▶ REVIEW ──▶ human merges ──▶ CLOSE ──▶ Done ──▶ VERIFY
+ (you)    (optional)  In Progress          comments    (you)          ticket → Done        │
+            └─▶ factory-spec-needs-work (you edit the description)                         │
                                                                                  ├─▶ factory-verified (+ optional regression-test PR)
                                                                                  └─▶ factory-verify-failed  (you decide)
 ```
@@ -28,15 +29,41 @@ This has consequences:
 - **Every run starts fresh.** A retry doesn't carry over the previous attempt's reason, review or verdicts.
 - With `JIRA_ROVO_MCP=true` the builder *can* look up comments and linked issues itself, but nothing tells it to. Don't rely on it. The reviewer and verifier never have it.
 
-Write acceptance criteria as numbered, checkable outcomes. The builder writes at least one test per criterion. The verifier gives each criterion PASS, FAIL or UNTESTABLE. If a ticket has no criteria, the builder derives them from the description and says so. The verifier, though, may then extract different ones, so explicit criteria are much safer.
+Write acceptance criteria as numbered, checkable outcomes. With `spec_review` on, the [spec stage](#spec-to-do--ready-to-build) checks this before anything is built. The builder writes at least one test per criterion. The verifier gives each criterion PASS, FAIL or UNTESTABLE. If a ticket has no criteria, the builder derives them from the description and says so. The verifier, though, may then extract different ones, so explicit criteria are much safer.
 
 ## 2. The stages
 
-Every poll (60 s by default), for each repo, the factory runs: **close → verify → review → build (at most one ticket)**. Stages run one at a time.
+Every poll (60 s by default), for each repo, the factory runs: **close → verify → review → spec → build (at most one ticket)**. Stages run one at a time.
+
+### Spec: To Do → ready to build
+
+Runs only when `spec_review` in `factory.config.yml` is `advisory` or `required`. Looks at every To Do ticket that doesn't have `factory-building`, `factory-pr-open` or `factory-blocked`, and skips any it has already judged unless the summary or description has changed since.
+
+1. Clones the base branch. If the repo has no `factory.yml`, the ticket is blocked as not onboarded.
+2. The **ticket-spec-reviewer** (read-only, Sonnet by default) reads the ticket, `CLAUDE.md`, the navigation notes and as much code as it needs. It checks that:
+   - there are numbered acceptance criteria;
+   - each one names an observable outcome the verifier can check in a browser, without logging in;
+   - the ticket fits the repo: no protected paths, no missing service, decision or other ticket;
+   - nothing is contradictory or ambiguous, and it's one focused change.
+3. The factory comments the verdict, with a per-criterion table. A **NEEDS_WORK** verdict also lists questions and a suggested set of criteria to paste into the description.
+4. It adds `factory-spec-ok` (READY) or `factory-spec-needs-work` (NEEDS_WORK) and removes the other.
+
+What the verdict does depends on the mode:
+
+| `spec_review` | `factory-spec-ok` | `factory-spec-needs-work` |
+| --- | --- | --- |
+| `advisory` | Built | Built anyway. The comment is a warning. |
+| `required` | Built | Waits in To Do |
+
+**To act on NEEDS_WORK:** edit the description. The factory never reads comments, so answering in a comment does nothing. On the next poll the changed text is checked again and the labels follow the new verdict.
+**To build it anyway (`required`):** remove `factory-spec-needs-work` and add `factory-spec-ok`. The ticket is not re-checked until its text changes.
+**To force a re-check without editing:** remove both spec labels.
+
+If a ticket's text changes after `factory-spec-ok`, it is checked again before it can be built.
 
 ### Build: To Do → In Progress → PR open
 
-Picks the highest-priority To Do ticket (oldest first) that doesn't have `factory-building`, `factory-pr-open` or `factory-blocked`.
+Picks the highest-priority To Do ticket (oldest first) that doesn't have `factory-building`, `factory-pr-open` or `factory-blocked`. With `spec_review: required`, it must also have `factory-spec-ok` and not `factory-spec-needs-work`, and its text must not have changed since that verdict.
 
 1. Clones the base branch. If the repo has no `factory.yml`, the ticket is blocked as not onboarded.
 2. Creates branch `factory/KEY` and runs the **preflight**: `install`, `check`, `test` and `start` on the untouched base commit. If the clone or any of these fails, the build stops here and [the repo's builds are held](#preflight-failures). The ticket is not blocked. Afterwards the factory discards the files the preflight changed or created (ignored files stay) and checks that the ticket is still in the build queue.
@@ -102,6 +129,8 @@ Picks tickets in **Done** that don't have `factory-verified`, `factory-verify-fa
 | Label | Added when | Removed by |
 | --- | --- | --- |
 | `factory-enabled` | You, to opt the ticket in | You |
+| `factory-spec-ok` | Spec review says READY | The factory, if a later review says NEEDS_WORK. You, to force a re-check. |
+| `factory-spec-needs-work` | Spec review says NEEDS_WORK | The factory, if a later review says READY. You, to override or force a re-check. |
 | `factory-building` | Build starts | Build success, or a build block |
 | `factory-pr-open` | PR opened | Never by the factory. You remove it to rebuild. |
 | `factory-reviewed` | Review posted | Never by the factory. You remove it to get another review, or to rebuild. |
@@ -143,6 +172,8 @@ The code is already on the base branch, so there's no PR left to fix.
 
 | Stage | Reason in the comment | Fix |
 | --- | --- | --- |
+| spec | No `factory.yml` on the base branch | Run `onboard-repo` on the repo. The ticket is fine. |
+| spec | The spec reviewer didn't return a verdict | Retry |
 | build | "The builder stopped": criteria too vague or unclear | **Description**: add or clarify the acceptance criteria |
 | build | "The builder stopped": blocked by something outside the repo (an API, a decision, another ticket) | Resolve the dependency. Update the description only if the scope changed. |
 | build | No `factory.yml` on the base branch | Run `onboard-repo` on the repo. The ticket is fine. |
@@ -162,7 +193,7 @@ The code is already on the base branch, so there's no PR left to fix.
 | --- | --- | --- |
 | **Blocked in build** | Move it back to **To Do** if it has left it | Remove `factory-blocked` |
 | **Preflight failed** (not a block) | Leave it in **To Do** | Nothing to change. Fix the environment or the base branch. |
-| **Blocked in review, close or verify** | Leave it as it is | Remove `factory-blocked` |
+| **Blocked in spec, review, close or verify** | Leave it as it is | Remove `factory-blocked` |
 | **Another review** of an open PR | Leave it | Remove `factory-reviewed` |
 | **Verify again** without rebuilding | Leave it in **Done** | Remove `factory-verify-failed` |
 | **Rebuild a ticket whose PR is open or closed** | Move to **To Do** | Close the PR if it's still open. Remove `factory-blocked`, `factory-pr-open` and `factory-reviewed`. |
@@ -188,4 +219,4 @@ Notes:
 - **Verification runs after merge**, so it can't stop a bad merge. Moving the verify stage before the human merge is a small change in [`index.ts`](../orchestrator/src/index.ts).
 - **There is no fix-up loop.** Review comments and verifier FAILs are never fed back to a builder. Doing that would need a new stage that reruns the builder on the existing branch with those comments as input.
 - **Ticket comments are never part of the input** ([section 1](#1-what-the-factory-reads-from-a-ticket)).
-- **The builder decides when a ticket is too vague.** A ticket that looks clear but is wrong gets built from criteria the builder made up. The problem usually shows up only as UNTESTABLE or FAIL at verify.
+- **With `spec_review: off`, the builder decides when a ticket is too vague.** A ticket that looks clear but is wrong gets built from criteria the builder made up. The problem usually shows up only as UNTESTABLE or FAIL at verify. Turn on `spec_review` to catch most of these before the build. It still can't tell that a clear criterion asks for the wrong thing.
