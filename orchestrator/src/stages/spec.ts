@@ -29,6 +29,9 @@ export interface SpecReview {
   suggested_criteria?: string;
 }
 
+export const notOnboarded = (repo: RepoEntry) =>
+  `\`${repo.name}\` has no factory.yml on \`${repo.base_branch}\`, so it isn't onboarded. Run the onboard-repo skill on it first, or, for a new project, add the \`${LABELS.bootstrap}\` label to its setup ticket.`;
+
 /** What the spec review judges: the text every agent downstream reads. */
 export function specHash(issue: Pick<Issue, "summary" | "description">): string {
   return createHash("sha256").update(`${issue.summary.trim()}\n${issue.description.trim()}`).digest("hex").slice(0, 16);
@@ -93,7 +96,14 @@ export async function specStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Promis
   const dir = workDirFor(ctx, repo, key, "spec");
   await freshClone(hostFor(ctx, repo).remote(repo), dir, repo.base_branch);
   const yml = loadRepoFactoryYml(dir);
-  if (!yml) throw new Blocked(`\`${repo.name}\` has no factory.yml on \`${repo.base_branch}\`, so it isn't onboarded. Run the onboard-repo skill on it first.`);
+  if (!yml) {
+    if (!issue.labels.includes(LABELS.bootstrap)) throw new Blocked(notOnboarded(repo));
+    // There is no repo to judge a setup ticket against: pass it, so the build queue takes it.
+    step("new project: no spec review");
+    await trackerFor(ctx, repo).updateLabels(key, [LABELS.specOk], [LABELS.specNeedsWork]);
+    state.update(key, repo.name, { specHash: hash }, { stage: "spec", outcome: "skipped: new project" });
+    return;
+  }
 
   step("spec reviewer reading the ticket");
   const res = await runClaude(env, {

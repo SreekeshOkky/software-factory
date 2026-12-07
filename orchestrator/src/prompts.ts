@@ -1,6 +1,7 @@
 // Prompts for each agent. Each agent gets only what its job needs: the
 // spec reviewer gets the ticket and a read-only repo, the builder the ticket and repo rules, the reviewer the ticket and diff,
 // the verifier the ticket and the app, never the code.
+import { LABELS } from "./labels.js";
 import type { Issue } from "./trackers/index.js";
 import type { RepoFactoryYml } from "./repo.js";
 
@@ -28,6 +29,17 @@ export function specPrompt(issue: Issue, yml: RepoFactoryYml, modeName: string):
     `Build mode the factory would use: ${modeName}.`,
     `Navigation notes the verifier gets: \`${yml.navigation_doc}\` (it may not exist).`,
     `Protected paths the builder may not change: ${[...yml.protected_paths, ".env*", "factory.yml"].join(", ")}.`,
+  ].join("\n");
+}
+
+export function bootstrapPrompt(issue: Issue, baseBranch: string): string {
+  return [
+    "Set up the project this ticket describes. This repo has no factory.yml yet.",
+    "",
+    ticketBlock(issue),
+    "",
+    `You are on a fresh branch off \`${baseBranch}\`.`,
+    `Every commit message ends with the trailer \`Jira: ${issue.key}\`.`,
   ].join("\n");
 }
 
@@ -72,6 +84,9 @@ export function reviewPrompt(issue: Issue, diffPath: string, prUrl: string): str
   return [
     `Review the pull request ${prUrl}.`,
     `The full diff is in \`${diffPath}\`. Read it first. The PR branch is checked out in your working directory, and CLAUDE.md is at its root.`,
+    ...(issue.labels.includes(LABELS.bootstrap)
+      ? ["", "This PR sets up a new project, so there is no red commit. Also check that every `factory.yml` command is safe and really tests something, that test users are local seeded accounts, and that the stack is the one the ticket names."]
+      : []),
     "",
     ticketBlock(issue),
   ].join("\n");

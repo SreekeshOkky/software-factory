@@ -102,7 +102,8 @@ you'll cite them in CLAUDE.md and the PR body.
 
 Fill `templates/CLAUDE.md.tmpl` from the survey. Rules:
 - Every rule must be something the repo already does, with a pointer to an
-  example file. Don't invent rules.
+  example file. Don't invent rules. The template's "Docs" section is the one
+  exception: keep it, naming the doc files this repo has.
 - Short imperative bullets. Agents read this on every ticket.
 - Keep the "Factory" section: it tells agents about the harness, ticket modes,
   commit trailer and protected paths.

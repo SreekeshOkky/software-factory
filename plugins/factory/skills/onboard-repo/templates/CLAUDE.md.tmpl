@@ -40,6 +40,13 @@ example file to copy.
 ## Sync points
 {{Things that must change together, and regenerate commands. One bullet each: "If you change X, also change Y".}}
 
+## Docs
+Update docs in the same change as the code, never as a follow-up:
+- `CLAUDE.md`: when the stack, commands, layout or conventions change, or a new
+  sync point appears.
+- `README.md` and `docs/`: when behaviour, setup or configuration they describe
+  changes.
+
 ## Tests
 - Unit/component tests live in `{{UNIT_DIR}}` ({{runner}}); copy `{{UNIT_SEED}}`.
 - E2E tests live in `{{E2E_DIR}}` (Playwright against the production build); copy `{{E2E_SEED}}`.

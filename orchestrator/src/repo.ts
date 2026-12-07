@@ -66,3 +66,25 @@ export function protectedViolations(changed: string[], globs: string[]): string[
   const all = [...globs, ".env", ".env.*", "**/.env", "**/.env.*", "factory.yml"];
   return changed.filter((f) => all.some((g) => minimatch(f, g, { dot: true })));
 }
+
+/** Env files a bootstrap commit may not add. `factory.yml` is what it is there to write. */
+export function bootstrapViolations(changed: string[]): string[] {
+  return protectedViolations(changed, []).filter((f) => f !== "factory.yml");
+}
+
+/** Navigation notes without their "Test users" section, for notes no human has reviewed. */
+export function withoutTestUsers(nav: string): string {
+  let skipping = 0;
+  return nav
+    .split("\n")
+    .filter((line) => {
+      const heading = /^\s*(#{1,6})\s+(.*)$/.exec(line);
+      if (heading) {
+        const level = heading[1]!.length;
+        if (/test\s+users/i.test(heading[2]!)) skipping = level;
+        else if (level <= skipping) skipping = 0;
+      }
+      return skipping === 0;
+    })
+    .join("\n");
+}
