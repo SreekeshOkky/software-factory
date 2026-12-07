@@ -1,6 +1,6 @@
 // Poll loop. Each tick, for each repo: close merged PRs, verify Done tickets,
-// review open PRs, then build at most one new ticket (none while the repo's
-// builds are held after a failed preflight). Strictly sequential:
+// review open PRs, spec-review To Do tickets, then build at most one new ticket
+// (none while the repo's builds are held after a failed preflight). Strictly sequential:
 // previews share state (one dev server port, one QA dataset).
 import { join } from "node:path";
 import { LABELS, loadEnv, loadFactoryConfig, type RepoEntry } from "./config.js";
@@ -13,6 +13,7 @@ import { buildStage } from "./stages/build.js";
 import { closeStage } from "./stages/close.js";
 import { Blocked, block, buildsHeld, holdBuilds, trackerFor, type Ctx } from "./stages/context.js";
 import { reviewStage } from "./stages/review.js";
+import { specStage } from "./stages/spec.js";
 import { verifyStage } from "./stages/verify.js";
 import { createCodeHosts } from "./hosts/index.js";
 import { createTrackers, type Issue } from "./trackers/index.js";
@@ -29,19 +30,22 @@ type Stage = (ctx: Ctx, repo: RepoEntry, issue: Issue) => Promise<void>;
 
 let stopping = false;
 
+const QUIET_STAGES = new Set(["close", "spec"]);
+
 async function runStage(ctx: Ctx, name: string, stage: Stage, repo: RepoEntry, key: string, cleanup: string[] = []) {
   const tracker = trackerFor(ctx, repo);
   const issue = await tracker.getIssue(key);
   if (ctx.trackers.route(tracker, issue)?.name !== repo.name) return;
-  // The close stage polls every tick while a PR waits for a human, so it stays quiet.
-  const tracked = name !== "close";
+  // Close polls every tick while a PR waits for a human, and spec sees every To Do ticket
+  // every tick but usually has nothing to do, so both stay quiet unless they do work.
+  const tracked = !QUIET_STAGES.has(name);
   if (tracked) ctx.state.step(key, repo.name, name, "starting");
   try {
     // Anything an earlier stage left running as the agent could race this one's file access.
     if (tracked) await killAgentProcesses("KILL");
     await stage(ctx, repo, issue);
     // Success: drop this stage's clones (node_modules add up fast). Failed stages keep theirs for debugging.
-    if (tracked) await cleanWorkspaces(ctx, repo, key, name);
+    await cleanWorkspaces(ctx, repo, key, name);
   } catch (e) {
     if (e instanceof PreflightFailed) {
       if (e.cause) log.error(e.cause);
@@ -54,8 +58,9 @@ async function runStage(ctx: Ctx, name: string, stage: Stage, repo: RepoEntry, k
     // Block on every other failure so a broken ticket can't burn tokens in a loop.
     await block(ctx, issue, repo, name, reason, cleanup).catch((err) => log.error("failed to mark blocked", err));
   } finally {
-    // Also after a blocked or failed stage. Stages run one at a time, so these are all this one's.
-    if (tracked) {
+    // A quiet stage that did work set its own step.
+    if (tracked || ctx.state.get(key)?.stage === name) {
+      // Also after a blocked or failed stage. Stages run one at a time, so these are all this one's.
       await killAgentProcesses("KILL");
       ctx.state.update(key, repo.name, { stage: undefined, step: undefined });
     }
@@ -70,6 +75,12 @@ export async function tick(ctx: Ctx): Promise<void> {
       for (const key of await tracker.find("toClose", repo)) await runStage(ctx, "close", closeStage, repo, key);
       for (const key of await tracker.find("toVerify", repo)) await runStage(ctx, "verify", verifyStage, repo, key);
       for (const key of await tracker.find("toReview", repo)) await runStage(ctx, "review", reviewStage, repo, key);
+      if (ctx.cfg.spec_review !== "off") {
+        for (const key of await tracker.find("toSpec", repo)) {
+          if (stopping) return;
+          await runStage(ctx, "spec", specStage, repo, key);
+        }
+      }
       const [next] = buildsHeld(ctx, repo) ? [] : await tracker.find("toBuild", repo);
       if (next && !stopping) await runStage(ctx, "build", buildStage, repo, next, [LABELS.building]);
     } catch (e) {

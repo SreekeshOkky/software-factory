@@ -10,6 +10,8 @@ export const LABELS = {
   blocked: "factory-blocked",
   verified: "factory-verified",
   verifyFailed: "factory-verify-failed",
+  specOk: "factory-spec-ok",
+  specNeedsWork: "factory-spec-needs-work",
 } as const;
 
 export type Labels = typeof LABELS;

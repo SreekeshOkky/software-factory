@@ -13,6 +13,8 @@ export interface TicketState {
   prUrl?: string;
   redSha?: string;
   greenSha?: string;
+  /** Hash of the ticket text the spec review last judged (`specHash`). A new hash means it is checked again. */
+  specHash?: string;
   costUsd?: number;
   lastError?: string;
   /** Stage running now, e.g. "build". Cleared when the stage ends. */

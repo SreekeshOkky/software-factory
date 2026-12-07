@@ -30,16 +30,20 @@ export interface Issue {
 }
 
 /**
- * The four work queues the poll loop drains, in this order, for each repo.
+ * The work queues the poll loop drains, in this order, for each repo.
  * Every query is limited to the repo's scope and the `enable_label`, and skips
  * tickets labelled `factory-blocked`.
  *
  * - `toClose`:  labelled `factory-pr-open`, not `factory-merged`, status is not `done`.
  * - `toVerify`: status is `done`, not `factory-verified` or `factory-verify-failed`. Oldest resolved first.
  * - `toReview`: labelled `factory-pr-open`, not `factory-reviewed` or `factory-merged`. Least recently updated first.
+ * - `toSpec`:   status is `todo`, not `factory-building` or `factory-pr-open`. Highest priority, then oldest, first.
+ *               Only drained when `spec_review` isn't `off`. It may return tickets that were already checked:
+ *               the stage skips those unless their text changed.
  * - `toBuild`:  status is `todo`, not `factory-building` or `factory-pr-open`. Highest priority, then oldest, first.
+ *               With `spec_review: required`, also labelled `factory-spec-ok` and not `factory-spec-needs-work`.
  */
-export type Queue = "toClose" | "toVerify" | "toReview" | "toBuild";
+export type Queue = "toClose" | "toVerify" | "toReview" | "toSpec" | "toBuild";
 
 /** Everything the factory does to tickets. Plain code calls these; agents never do. */
 export interface Tracker {
