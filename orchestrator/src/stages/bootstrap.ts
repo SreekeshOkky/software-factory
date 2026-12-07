@@ -2,10 +2,6 @@
 // There is nothing to preflight or red-green against, so the agent creates the
 // project and the factory instead proves that what it committed installs, tests
 // and starts from a clean tree. A human reviews the PR, factory.yml included.
-//
-// Nothing here has been reviewed yet, so the factory never opens the agent's
-// files itself (a symlink or `../` path could point at its own secrets): it
-// reads committed blobs through git, as the agent.
 import { join } from "node:path";
 import { runClaude } from "../claude.js";
 import { LABELS, type RepoEntry } from "../config.js";
@@ -15,19 +11,21 @@ import { preflight, PreflightFailed } from "../preflight.js";
 import { bootstrapPrompt } from "../prompts.js";
 import { agentStatus, toTestRun } from "../redgreen.js";
 import { bootstrapViolations, parseRepoFactoryYml, withoutTestUsers, type RepoFactoryYml } from "../repo.js";
+import { readWorkspaceText } from "../safe-fs.js";
 import { branchFor, changedFiles, git, install, resetTree, runTests, startApp } from "../workspace.js";
 import { Blocked, trackerFor, type Ctx } from "./context.js";
 import { publishPr } from "./publish.js";
 
 export const isBootstrap = (issue: Pick<Issue, "labels">): boolean => issue.labels.includes(LABELS.bootstrap);
 
-/** A committed file's content. Blocks the ticket if the commit doesn't have it. */
-async function committed(dir: string, path: string): Promise<string> {
-  try {
-    return await git(dir, "show", `HEAD:${path}`);
-  } catch {
-    throw new Blocked(`The bootstrap commits have no \`${path}\`, so later tickets couldn't be built.`);
-  }
+/**
+ * A file of the cleaned tree, so a committed one. Blocks the ticket if it is
+ * missing; like every later stage, refuses a symlink or a path out of the repo.
+ */
+function committed(dir: string, path: string): string {
+  const text = readWorkspaceText(dir, path);
+  if (text === null) throw new Blocked(`The bootstrap commits have no \`${path}\`, so later tickets couldn't be built.`);
+  return text;
 }
 
 /** `dir` is a fresh clone of the base branch, and `evidenceDir` an empty directory. */
@@ -77,15 +75,15 @@ export async function bootstrapStage(ctx: Ctx, repo: RepoEntry, issue: Issue, di
 
   // Ignored files go too, so what is proven below is what gets pushed.
   await git(dir, "clean", "-fdxq");
-  const text = await committed(dir, "factory.yml");
+  const text = committed(dir, "factory.yml");
   let yml: RepoFactoryYml;
   try {
     yml = parseRepoFactoryYml(text);
   } catch (e) {
     throw new Blocked(`The new \`factory.yml\` is invalid:\n\n${e instanceof Error ? e.message : String(e)}`);
   }
-  await committed(dir, "CLAUDE.md");
-  const nav = await committed(dir, yml.navigation_doc);
+  committed(dir, "CLAUDE.md");
+  const nav = committed(dir, yml.navigation_doc);
 
   try {
     await preflight({

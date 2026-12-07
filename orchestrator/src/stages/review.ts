@@ -1,11 +1,11 @@
 // PR open -> review agent reads ticket + diff + CLAUDE.md -> factory posts its comments.
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname } from "node:path";
 import { lastJsonBlock, runClaude } from "../claude.js";
 import { LABELS, type RepoEntry } from "../config.js";
 import type { ReviewComment } from "../hosts/index.js";
 import type { Issue } from "../trackers/index.js";
 import { reviewPrompt } from "../prompts.js";
+import { writeWorkspaceFile } from "../safe-fs.js";
 import { branchFor, freshClone } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
 
@@ -48,9 +48,10 @@ export async function reviewStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Prom
   step(`cloning PR #${pr.number}`);
   const dir = workDirFor(ctx, repo, issue.key, "review");
   await freshClone(host.remote(repo), dir, pr.headRefName);
-  const diffPath = join(`${dir}-diff.patch`);
+  const diffPath = `${dir}-diff.patch`;
   const diff = await host.diff(repo, pr);
-  writeFileSync(diffPath, diff);
+  // The agent user can create files next to the clone, so a link may be waiting at this name.
+  writeWorkspaceFile(dirname(diffPath), basename(diffPath), Buffer.from(diff));
 
   step("review agent reading the diff");
   const res = await runClaude(env, {

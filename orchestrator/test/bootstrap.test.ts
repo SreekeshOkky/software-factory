@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { runClaude, type ClaudeRun } from "../src/claude.js";
 import { LABELS, parseFactoryConfig } from "../src/config.js";
 import { reviewPrompt } from "../src/prompts.js";
 import { bootstrapViolations, withoutTestUsers } from "../src/repo.js";
+import { UnsafePath } from "../src/safe-fs.js";
 import { bootstrapStage } from "../src/stages/bootstrap.js";
 import { buildStage } from "../src/stages/build.js";
 import { Blocked, type Ctx } from "../src/stages/context.js";
@@ -56,7 +57,8 @@ const project: Record<string, string> = {
 
 /** A bare origin with only a README, a fresh clone of it, and fakes for the tracker and host. */
 function setup() {
-  const root = mkdtempSync(join(tmpdir(), "boot-"));
+  // Canonical, as the factory makes WORK_DIR at startup: macOS tmpdir is a symlink.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "boot-")));
   const origin = join(root, "origin.git");
   const dir = join(root, "work", "P-1-build");
   sh(root, "init", "--quiet", "--bare", "-b", "main", origin);
@@ -94,12 +96,15 @@ function setup() {
   return { ctx, dir, evidence, origin, tracker, host };
 }
 
-/** Fakes the agents: the bootstrapper commits `files`; the evidence agent takes no screenshots. */
-function agents(files: Record<string, string>, extra?: (dir: string) => void) {
+/** Fakes the agents: the bootstrapper commits `files`; the evidence agent leaves `shots` behind. */
+function agents(files: Record<string, string>, extra?: (dir: string) => void, shots?: (dir: string) => void) {
   const runs: ClaudeRun[] = [];
   vi.mocked(runClaude).mockImplementation(async (_env, r) => {
     runs.push(r);
-    if (r.agent !== "project-bootstrapper") return { ok: true, result: "none" };
+    if (r.agent !== "project-bootstrapper") {
+      shots?.(r.cwd);
+      return { ok: true, result: "none" };
+    }
     for (const [path, text] of Object.entries(files)) {
       mkdirSync(dirname(join(r.cwd, path)), { recursive: true });
       writeFileSync(join(r.cwd, path), text);
@@ -136,7 +141,7 @@ describe("bootstrapStage", SLOW, () => {
     agents(files, extra);
     const run = bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence);
     await expect(run).rejects.toThrow(reason);
-    await expect(run).rejects.toBeInstanceOf(Blocked);
+    await expect(run).rejects.toSatisfy((e) => e instanceof Blocked || e instanceof UnsafePath);
     expect(t.host.createPr).not.toHaveBeenCalled();
   };
 
@@ -156,17 +161,25 @@ describe("bootstrapStage", SLOW, () => {
     // Ignored, so the fake agent's commit leaves it out, though it would pass in the agent's own tree.
     await fails({ ...rest, "factory.yml": yml, ".gitignore": "left-behind.js", "left-behind.js": "process.exit(0)" }, /doesn't install, test and start/);
   });
-  it("never follows a symlinked navigation doc out of the repo", async () => {
-    const t = setup();
-    const secret = join(t.dir, "..", "secret");
-    writeFileSync(secret, "TOKEN=abc");
+  it("blocks a symlinked navigation doc without reading what it points at", async () => {
     const { "docs/app-navigation.md": _, ...rest } = project;
-    const runs = agents(rest, (dir) => {
+    await fails(rest, /refusing to use `docs\/app-navigation\.md`/, (dir) => {
+      writeFileSync(join(dir, "..", "secret"), "TOKEN=abc");
       mkdirSync(join(dir, "docs"), { recursive: true });
-      symlinkSync(secret, join(dir, "docs/app-navigation.md"));
+      symlinkSync(join(dir, "..", "secret"), join(dir, "docs/app-navigation.md"));
+    });
+  });
+  it("commits and attaches real screenshots, and names a refused one", async () => {
+    const t = setup();
+    agents(project, undefined, (dir) => {
+      writeFileSync(join(dir, "ac-1.png"), "png");
+      writeFileSync(join(dir, "..", "secret"), "TOKEN=abc");
+      symlinkSync(join(dir, "..", "secret"), join(dir, "ac-2.png"));
     });
     await bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence);
-    expect(runs.find((r) => r.agent === "evidence-capture")!.prompt).not.toContain("TOKEN=abc");
+    expect(sh(t.origin, "ls-tree", "-r", "--name-only", "factory/P-1")).toContain(".factory/evidence/P-1/ac-1.png");
+    expect(sh(t.origin, "ls-tree", "-r", "--name-only", "factory/P-1")).not.toContain("ac-2.png");
+    expect(t.host.createPr.mock.calls[0]![1].body).toContain("refused 1 file(s)");
   });
 });
 

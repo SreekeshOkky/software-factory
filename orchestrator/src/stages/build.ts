@@ -1,5 +1,5 @@
 // To Do -> preflight -> In Progress -> (red, green, evidence) -> PR -> In Review.
-import { mkdirSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { runClaude } from "../claude.js";
 import { LABELS, type RepoEntry } from "../config.js";
@@ -9,6 +9,7 @@ import { holdOnError, preflight } from "../preflight.js";
 import { buildPrompt } from "../prompts.js";
 import { agentStatus, checkRedGreen, toTestRun } from "../redgreen.js";
 import { loadRepoFactoryYml, protectedViolations, selectMode } from "../repo.js";
+import { readWorkspaceText } from "../safe-fs.js";
 import { killAgentProcesses } from "../exec.js";
 import { branchFor, changedFiles, freshClone, git, install, redCommits, removeDir, resetTree, runTests, startApp } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
@@ -48,9 +49,12 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
   mkdirSync(evidenceDir, { recursive: true });
 
   step(`cloning ${repo.base_branch}`);
-  const yml = await holdOnError(async () => {
+  const { yml, nav } = await holdOnError(async () => {
     await freshClone(host.remote(repo), dir, repo.base_branch);
-    return loadRepoFactoryYml(dir);
+    const yml = loadRepoFactoryYml(dir);
+    // The navigation notes name the accounts the evidence agent may sign in with,
+    // so they are read from the base branch before any repo code or agent runs.
+    return { yml, nav: (yml && readWorkspaceText(dir, yml.navigation_doc)) || "" };
   });
   if (!yml) {
     if (isBootstrap(queued)) return bootstrapStage(ctx, repo, queued, dir, evidenceDir);
@@ -98,10 +102,6 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
     key,
     `**Factory started building** on branch \`${branch}\`. It will write failing tests first, then the implementation, then open a PR. Labels on this ticket show the current stage.`,
   );
-
-  // The navigation notes name the accounts the evidence agent may sign in with,
-  // so they are read from the base branch before the builder can touch them.
-  const nav = existsSync(join(dir, yml.navigation_doc)) ? readFileSync(join(dir, yml.navigation_doc), "utf8") : "";
 
   // 1. Build: red, green, refactor.
   const mode = selectMode(yml, issue);

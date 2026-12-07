@@ -1,10 +1,9 @@
 // The contract between the factory and a target repo: factory.yml, written by
 // the onboard-repo skill. The factory knows nothing else about a repo.
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { minimatch } from "minimatch";
 import { parse } from "yaml";
 import { z } from "zod";
+import { readWorkspaceText } from "./safe-fs.js";
 import type { Issue } from "./trackers/index.js";
 
 const TicketMode = z.object({
@@ -43,11 +42,10 @@ export function parseRepoFactoryYml(text: string): RepoFactoryYml {
   return RepoFactoryYmlSchema.parse(parse(text));
 }
 
-/** Returns null when the repo hasn't been onboarded. Throws on an invalid file. */
+/** Returns null when the repo hasn't been onboarded. Throws on an invalid file, or one that is a symlink. */
 export function loadRepoFactoryYml(repoDir: string): RepoFactoryYml | null {
-  const p = join(repoDir, "factory.yml");
-  if (!existsSync(p)) return null;
-  return parseRepoFactoryYml(readFileSync(p, "utf8"));
+  const text = readWorkspaceText(repoDir, "factory.yml");
+  return text === null ? null : parseRepoFactoryYml(text);
 }
 
 /** Picks the ticket mode: the first non-default mode whose labels or issue type match. */

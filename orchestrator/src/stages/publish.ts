@@ -1,7 +1,7 @@
 // The end of every build: screenshot each criterion, push the branch, open the
 // PR and move the ticket on.
-import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
 import { runClaude } from "../claude.js";
 import { LABELS, type RepoEntry } from "../config.js";
 import type { Issue } from "../trackers/index.js";
@@ -9,6 +9,7 @@ import { log } from "../log.js";
 import { evidencePrompt } from "../prompts.js";
 import { section } from "../redgreen.js";
 import type { RepoFactoryYml } from "../repo.js";
+import { skippedNote, snapshotPngs, writeWorkspaceFile } from "../safe-fs.js";
 import { branchFor, git, pushBranch, startApp } from "../workspace.js";
 import { hostFor, trackerFor, type Ctx } from "./context.js";
 
@@ -63,11 +64,14 @@ export async function publishPr(ctx: Ctx, repo: RepoEntry, issue: Issue, p: Publ
     await app.stop();
   }
 
-  const pngs = existsSync(shotsDir) ? readdirSync(shotsDir, { recursive: true }).map(String).filter((f) => f.endsWith(".png")) : [];
+  // The agent user owns what is in the shots dir, so only copies made now are used from here on.
+  const snapshot = join(env.dataDir, "tmp", `${repo.name}-${key}-build-shots`);
+  const { files: pngs, skipped } = snapshotPngs(shotsDir, snapshot);
+  const refused = skippedNote(skipped);
+  if (refused) log.warn(`${key}: ${refused}`);
   const evidenceRel = `.factory/evidence/${key}`;
   if (pngs.length) {
-    mkdirSync(join(dir, evidenceRel), { recursive: true });
-    for (const f of pngs) copyFileSync(join(shotsDir, f), join(dir, evidenceRel, f.split("/").pop()!));
+    for (const f of pngs) writeWorkspaceFile(dir, join(evidenceRel, basename(f)), readFileSync(f));
     await git(dir, "add", evidenceRel);
     await git(dir, "commit", "-m", `docs: add screenshots for ${key}`, "-m", `Factory-Phase: evidence\n${yml.commit_style.trailer.replace("{KEY}", key)}`);
   }
@@ -75,7 +79,7 @@ export async function publishPr(ctx: Ctx, repo: RepoEntry, issue: Issue, p: Publ
   // 4. Push and open the PR.
   step("pushing and opening the PR");
   if (!env.dryRun) await pushBranch(dir, host.remote(repo), branch);
-  const names = pngs.map((f) => f.split("/").pop()!);
+  const names = pngs.map((f) => basename(f));
   const imgs = names.map((n) => `![${n}](${host.fileUrl(repo, branch, `${evidenceRel}/${n}`)})`).join("\n");
   const body = [
     `Implements [${key}](${issue.url}): ${issue.summary}`,
@@ -91,6 +95,7 @@ export async function publishPr(ctx: Ctx, repo: RepoEntry, issue: Issue, p: Publ
     "",
     "## Screenshots",
     imgs || "_No screenshots captured._",
+    refused ? `\n> ${refused}` : "",
     evidenceList ? `\n<details><summary>What each screenshot shows</summary>\n\n${evidenceList}\n</details>` : "",
     "",
     "---",
@@ -101,7 +106,7 @@ export async function publishPr(ctx: Ctx, repo: RepoEntry, issue: Issue, p: Publ
 
   // 5. Ticket: screenshots, comment, status, labels.
   step("updating the ticket");
-  await tracker.attach(key, pngs.map((f) => join(shotsDir, f)));
+  await tracker.attach(key, pngs);
   await tracker.comment(
     key,
     [
@@ -111,9 +116,11 @@ export async function publishPr(ctx: Ctx, repo: RepoEntry, issue: Issue, p: Publ
       "",
       `${p.proof} ${pngs.length} screenshot(s) attached.`,
       p.note,
+      refused,
     ].join("\n"),
   );
   if (cfg.statuses.review) await tracker.transitionTo(key, cfg.statuses.review);
   await tracker.updateLabels(key, [LABELS.prOpen], [LABELS.building]);
+  rmSync(snapshot, { recursive: true, force: true });
   log.info(`${key}: PR ${pr.url}`);
 }
