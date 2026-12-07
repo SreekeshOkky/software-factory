@@ -140,7 +140,15 @@ function replaceWithLink(path: string, target: string) {
 
 // Whole stages: they clone, install and start the app.
 describe("workspace escapes", { timeout: 30_000 }, () => {
-  beforeEach(() => vi.mocked(runClaude).mockReset());
+  beforeEach(() => {
+    vi.mocked(runClaude).mockReset();
+    // The build stage commits screenshots as the factory. The container's entrypoint
+    // sets this identity; a CI runner has none.
+    for (const who of ["AUTHOR", "COMMITTER"]) {
+      vi.stubEnv(`GIT_${who}_NAME`, "t");
+      vi.stubEnv(`GIT_${who}_EMAIL`, "t@t");
+    }
+  });
 
   it.each(escapes)("holds the build, running no agent, on %s", async (_name, o) => {
     const f = await factory(o);
