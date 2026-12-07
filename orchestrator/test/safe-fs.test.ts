@@ -1,10 +1,32 @@
 import { execFileSync } from "node:child_process";
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { once } from "node:events";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadRepoFactoryYml } from "../src/repo.js";
-import { readWorkspaceText, snapshotPngs, UnsafePath, writeWorkspaceFile } from "../src/safe-fs.js";
+import { readWorkspaceText, skippedNote, snapshotPngs, UnsafePath, writeWorkspaceFile } from "../src/safe-fs.js";
+
+// Lets a test change the files between two of the guard's own calls.
+const race = vi.hoisted(() => ({}) as { beforeOpen?: () => void; afterOpen?: () => void; afterRealpath?: () => void });
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return {
+    ...fs,
+    openSync: (...args: Parameters<typeof fs.openSync>) => {
+      race.beforeOpen?.();
+      const fd = fs.openSync(...args);
+      race.afterOpen?.();
+      return fd;
+    },
+    realpathSync: (path: string) => {
+      const real = fs.realpathSync(path);
+      race.afterRealpath?.();
+      return real;
+    },
+  };
+});
 
 const SECRET = "GH_TOKEN=factory-only";
 let tmp: string;
@@ -20,6 +42,12 @@ beforeEach(() => {
   mkdirSync(join(ws, "docs"), { recursive: true });
   mkdirSync(outside);
   writeFileSync(secret, SECRET);
+});
+
+afterEach(() => {
+  delete race.beforeOpen;
+  delete race.afterOpen;
+  delete race.afterRealpath;
 });
 
 describe("readWorkspaceText", () => {
@@ -61,6 +89,28 @@ describe("readWorkspaceText", () => {
     expect(() => readWorkspaceText(ws, "pipe")).toThrow(/regular file/);
     expect(() => readWorkspaceText(ws, "hard")).toThrow(/hard links/);
   });
+  it("never reads outside when a directory is swapped for a symlink between its calls", () => {
+    writeFileSync(join(outside, "nav.md"), SECRET);
+    mkdirSync(join(ws, "x"));
+    writeFileSync(join(ws, "x/nav.md"), "notes");
+    symlinkSync(outside, join(ws, "link"));
+    let linked = false;
+    const swap = (toLink: boolean) => {
+      if (toLink === linked) return;
+      const [x, aside, link] = [join(ws, "x"), join(ws, "aside"), join(ws, "link")];
+      for (const [from, to] of toLink ? [[x, aside], [link, x]] : [[x, link], [aside, x]]) renameSync(from!, to!);
+      linked = toLink;
+    };
+    // The worst timing: a symlink while opening, the real directory for the next
+    // look at the path, then the symlink again.
+    race.beforeOpen = () => swap(true);
+    race.afterOpen = () => swap(false);
+    race.afterRealpath = () => swap(true);
+    expect(() => readWorkspaceText(ws, "x/nav.md")).toThrow(/symlink/);
+  });
+  it("passes on errors other than a missing file, so it doesn't read as one", () => {
+    expect(() => readWorkspaceText(ws, "x".repeat(300))).toThrow(/ENAMETOOLONG/);
+  });
   it("never puts the target's contents in the error", () => {
     symlinkSync(secret, join(ws, "factory.yml"));
     expect(() => loadRepoFactoryYml(ws)).toThrow(UnsafePath);
@@ -81,6 +131,11 @@ describe("writeWorkspaceFile", () => {
     expect(readFileSync(secret, "utf8")).toBe(SECRET);
     expect(readFileSync(join(ws, "docs/x.png"), "utf8")).toBe("png");
   });
+  it("refuses a symlinked root", () => {
+    symlinkSync(outside, join(tmp, "ws-link"));
+    expect(() => writeWorkspaceFile(join(tmp, "ws-link"), "x.png", data)).toThrow(UnsafePath);
+    expect(existsSync(join(outside, "x.png"))).toBe(false);
+  });
   it("refuses a symlinked directory and paths outside", () => {
     symlinkSync(outside, join(ws, "link"));
     expect(() => writeWorkspaceFile(ws, "link/new/x.png", data)).toThrow(UnsafePath);
@@ -92,7 +147,7 @@ describe("writeWorkspaceFile", () => {
 });
 
 describe("snapshotPngs", () => {
-  it("copies only plain PNG files, and keeps the copies whatever happens to the source", () => {
+  it("copies only plain PNG files, and keeps the copies whatever happens to the source", async () => {
     const shots = join(tmp, "shots");
     const copies = join(tmp, "copies");
     mkdirSync(join(shots, "sub"), { recursive: true });
@@ -104,14 +159,24 @@ describe("snapshotPngs", () => {
     symlinkSync(outside, join(shots, "linkdir"));
     linkSync(secret, join(shots, "hard.png"));
     execFileSync("mkfifo", [join(shots, "pipe.png")]);
+    const socket = createServer().listen(join(shots, "s.png"));
+    await once(socket, "listening");
 
     const r = snapshotPngs(shots, copies);
-    expect(r.files).toEqual(["a.png", "sub/b.png"]);
-    expect(r.skipped.sort()).toEqual(["environ.png", "hard.png", "leak.png", "linkdir", "pipe.png"]);
+    socket.close();
+    expect(r.files).toEqual([join(copies, "a.png"), join(copies, "sub/b.png")]);
+    expect(r.skipped.map((s) => s.path).sort()).toEqual(["environ.png", "hard.png", "leak.png", "linkdir", "pipe.png", "s.png"]);
 
     rmSync(join(shots, "a.png"));
     symlinkSync(secret, join(shots, "a.png"));
     expect(readFileSync(join(copies, "a.png"), "utf8")).toBe("a");
+  });
+  it("copies into a destination reached through a symlink", () => {
+    mkdirSync(join(tmp, "shots"));
+    writeFileSync(join(tmp, "shots/a.png"), "a");
+    symlinkSync(outside, join(tmp, "data"));
+    const r = snapshotPngs(join(tmp, "shots"), join(tmp, "data/copies"));
+    expect(r).toEqual({ files: [join(outside, "copies/a.png")], skipped: [] });
   });
   it("refuses a screenshot directory that is, or is under, a symlink", () => {
     symlinkSync(outside, join(tmp, "shots"));
@@ -122,5 +187,17 @@ describe("snapshotPngs", () => {
   });
   it("has nothing to copy without a screenshot directory", () => {
     expect(snapshotPngs(join(tmp, "none"), join(tmp, "copies"))).toEqual({ files: [], skipped: [] });
+  });
+});
+
+describe("skippedNote", () => {
+  it("is empty when nothing was skipped", () => expect(skippedNote([])).toBe(""));
+  it("names at most ten files, without letting a name act as markdown", () => {
+    const skipped = Array.from({ length: 12 }, (_, i) => ({ path: `${i}\n[x](http://evil) \`@team.png`, why: "it is a symlink" }));
+    const note = skippedNote(skipped);
+    expect(note).toContain("refused 12 file(s)");
+    expect(note).toContain("`0__x__http_//evil_ __team.png` (it is a symlink)");
+    expect(note).toContain("and 2 more");
+    expect(note).not.toMatch(/\n|\]\(|@/);
   });
 });

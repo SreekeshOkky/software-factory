@@ -4,6 +4,7 @@
 // previews share state (one dev server port, one QA dataset).
 import { join } from "node:path";
 import { LABELS, loadEnv, loadFactoryConfig, type RepoEntry } from "./config.js";
+import { killAgentProcesses } from "./exec.js";
 import { log } from "./log.js";
 import { PreflightFailed } from "./preflight.js";
 import { UnsafePath } from "./safe-fs.js";
@@ -36,6 +37,8 @@ async function runStage(ctx: Ctx, name: string, stage: Stage, repo: RepoEntry, k
   const tracked = name !== "close";
   if (tracked) ctx.state.step(key, repo.name, name, "starting");
   try {
+    // Anything an earlier stage left running as the agent could race this one's file access.
+    if (tracked) await killAgentProcesses("KILL");
     await stage(ctx, repo, issue);
     // Success: drop this stage's clones (node_modules add up fast). Failed stages keep theirs for debugging.
     if (tracked) await cleanWorkspaces(ctx, repo, key, name);
@@ -51,7 +54,11 @@ async function runStage(ctx: Ctx, name: string, stage: Stage, repo: RepoEntry, k
     // Block on every other failure so a broken ticket can't burn tokens in a loop.
     await block(ctx, issue, repo, name, reason, cleanup).catch((err) => log.error("failed to mark blocked", err));
   } finally {
-    if (tracked) ctx.state.update(key, repo.name, { stage: undefined, step: undefined });
+    // Also after a blocked or failed stage. Stages run one at a time, so these are all this one's.
+    if (tracked) {
+      await killAgentProcesses("KILL");
+      ctx.state.update(key, repo.name, { stage: undefined, step: undefined });
+    }
   }
 }
 

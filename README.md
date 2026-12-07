@@ -74,11 +74,12 @@ How the separation holds:
 - **Running agent commands:** the factory starts them with `sudo -u agent /usr/local/bin/agent-exec`. sudo resets the environment, and that one rule is all the factory may run as `agent`. The agent itself can't use sudo.
 - **The tokens:** a different uid can't read the orchestrator's `/proc/<pid>/environ`, so the agent can't see the factory's tokens.
 - **Cloning:** the factory clones from the code host, then the agent clones that local copy, so the agent's repo never had the token. The token reaches only the factory's own `git clone` and `git push`, as environment variables (no git config file holds it).
-- **Workspace files:** whatever the factory itself reads or writes under `/work` (`factory.yml`, the navigation doc, screenshots) goes through `orchestrator/src/safe-fs.ts`, which refuses symlinks and paths that leave the workspace, so a repo or an agent can't point it at the factory's own files. Screenshots are copied into `/data` first and attached from there.
+- **Workspace files:** the factory reads `factory.yml`, the navigation doc and screenshots, and writes screenshots and the review diff, through `orchestrator/src/safe-fs.ts`. It refuses symlinks and paths that leave the workspace, so a repo or an agent can't point those at the factory's own files. Screenshots are copied into `/data` first and attached from there. Leftover agent processes are killed before and after each stage.
 - **Pushing:** the agent exports its branch as a `git bundle`. The factory fetches the bundle into its own clean repo and pushes from there, so hooks or config planted in the agent's `.git` never run with the token. Only `factory/*` branches can be pushed.
 - **Protected paths:** `.env`, `.env.*` and `factory.yml` are always protected, on top of the repo's own `protected_paths`.
 
 **Still open:**
+- The agent's MCP config (`/work/.agent-runs`) and the temporary repo and bundle used for pushing are also under `/work`, and don't go through `safe-fs.ts` yet.
 - Agents can reach any enabled backend stack in `services/` and know its test secrets, so keep real data out of them.
 - Agents have unrestricted outbound network access, so they could send repo contents elsewhere. Use an egress proxy if that matters to you.
 - The agent can read its own Claude token.

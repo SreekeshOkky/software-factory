@@ -9,7 +9,7 @@ import { log } from "../log.js";
 import { regressionPrompt, verifyPrompt } from "../prompts.js";
 import { inconclusive, toTestRun } from "../redgreen.js";
 import { loadRepoFactoryYml, type RepoFactoryYml } from "../repo.js";
-import { readWorkspaceText, snapshotPngs } from "../safe-fs.js";
+import { readWorkspaceText, skippedNote, snapshotPngs, UnsafePath } from "../safe-fs.js";
 import { changedFiles, freshClone, git, install, pushBranch, removeDir, runTests, startApp, type RunningApp } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
 
@@ -89,9 +89,20 @@ export async function verifyStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Prom
   step("posting verdicts to the ticket");
   const failed = rows.filter((r) => r.verdict !== "PASS");
   const snapshot = join(env.dataDir, "tmp", `${repo.name}-${key}-verify-shots`);
-  const { files: pngs, skipped } = snapshotPngs(shots, snapshot);
-  if (skipped.length) log.warn(`${key}: ignored screenshots that aren't plain files: ${skipped.join(", ")}`);
-  await tracker.attach(key, pngs.map((f) => join(snapshot, f)));
+  let pngs: string[] = [];
+  let screenshotNote = "";
+  try {
+    const shot = snapshotPngs(shots, snapshot);
+    pngs = shot.files;
+    screenshotNote = skippedNote(shot.skipped);
+  } catch (e) {
+    // The verdicts are the result of this stage: post them even without screenshots.
+    log.error(e);
+    const why = e instanceof UnsafePath ? e.why : ((e as NodeJS.ErrnoException).code ?? "see the factory log");
+    screenshotNote = `**No screenshots attached:** the factory couldn't copy them (${why}).`;
+  }
+  if (screenshotNote) log.warn(`${key}: ${screenshotNote}`);
+  await tracker.attach(key, pngs);
   await tracker.comment(
     key,
     [
@@ -100,6 +111,7 @@ export async function verifyStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Prom
       verdictTable(rows),
       "",
       "_Checked in a real browser by an agent that saw only this ticket and the running app._",
+      screenshotNote ? `\n${screenshotNote}` : "",
       failed.length ? "\nA human decides whether to reopen the ticket or fix the criteria. UNTESTABLE usually means the criterion needs rewording." : "",
     ].join("\n"),
   );

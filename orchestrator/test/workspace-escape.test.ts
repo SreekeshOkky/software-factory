@@ -8,10 +8,14 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runClaude, type ClaudeRun } from "../src/claude.js";
 import { parseFactoryConfig } from "../src/config.js";
+import { killAgentProcesses } from "../src/exec.js";
+import { tick } from "../src/index.js";
+import { log } from "../src/log.js";
 import { PreflightFailed } from "../src/preflight.js";
 import { UnsafePath } from "../src/safe-fs.js";
 import { buildStage } from "../src/stages/build.js";
 import type { Ctx } from "../src/stages/context.js";
+import { reviewStage } from "../src/stages/review.js";
 import { verifyStage } from "../src/stages/verify.js";
 import { StateStore } from "../src/state.js";
 
@@ -19,6 +23,11 @@ vi.mock("../src/claude.js", async (original) => ({
   ...(await original<typeof import("../src/claude.js")>()),
   runClaude: vi.fn(),
 }));
+
+vi.mock("../src/exec.js", async (original) => {
+  const exec = await original<typeof import("../src/exec.js")>();
+  return { ...exec, killAgentProcesses: vi.fn(exec.killAgentProcesses) };
+});
 
 const SECRET = "factory-only-token";
 
@@ -37,7 +46,7 @@ const commit = (dir: string, message: string, ...more: string[]) => {
 };
 
 /** A factory with a fake tracker and code host, and a local repo that `repo` can tamper with before its commit. */
-async function factory(o: { navigationDoc?: string; repo?: (origin: string, secret: string) => void } = {}) {
+async function factory(o: { navigationDoc?: string; install?: string; repo?: (origin: string, secret: string) => void } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "esc-")));
   const origin = join(root, "origin");
   // Stands in for what only the factory may read, such as /proc/self/environ.
@@ -49,7 +58,7 @@ async function factory(o: { navigationDoc?: string; repo?: (origin: string, secr
   writeFileSync(
     join(origin, "factory.yml"),
     [
-      "install: 'true'",
+      `install: '${o.install ?? "true"}'`,
       // Passes on the base branch and at HEAD, fails at the red commit.
       "test: 'test ! -f red || test -f impl'",
       `start: "'${process.execPath}' server.cjs"`,
@@ -83,7 +92,10 @@ repos:
   const host = {
     remote: () => ({ url: origin, env: {} }),
     fileUrl: (_r: unknown, branch: string, path: string) => `${branch}/${path}`,
-    createPr: vi.fn(async () => ({ number: 1, url: "pr", state: "OPEN" })),
+    createPr: vi.fn(async (_repo: unknown, _pr: { body: string }) => ({ number: 1, url: "pr", state: "OPEN" })),
+    findPr: async () => ({ number: 1, url: "pr", state: "OPEN", headRefName: "main" }),
+    diff: async () => "the diff",
+    postReview: vi.fn(async () => {}),
   };
   const ctx = {
     cfg,
@@ -100,6 +112,8 @@ repos:
     attached,
     tracker,
     host,
+    ctx,
+    review: () => reviewStage(ctx, cfg.repos[0]!, issue),
     build: () => buildStage(ctx, cfg.repos[0]!, issue),
     verify: () => verifyStage(ctx, cfg.repos[0]!, issue),
   };
@@ -120,7 +134,7 @@ const builder = (extra?: (cwd: string) => void) => async (_env: unknown, r: Clau
 const escapes: [string, Parameters<typeof factory>[0]][] = [
   ["a symlinked navigation doc", { repo: (origin, secret) => replaceWithLink(join(origin, "docs/app-navigation.md"), secret) }],
   ["a navigation doc behind a symlinked directory", { navigationDoc: "linked/secret.png", repo: (origin, secret) => symlinkSync(join(secret, ".."), join(origin, "linked")) }],
-  ["a navigation_doc with `..`", { navigationDoc: "../../../../secret.png" }],
+  ["a navigation_doc with `..`", { navigationDoc: "../../../secret.png" }],
   ["an absolute navigation_doc", { navigationDoc: "/etc/hosts" }],
   [
     "a symlinked factory.yml",
@@ -170,15 +184,25 @@ describe("workspace escapes", { timeout: 30_000 }, () => {
 
   it("commits and attaches only plain screenshots after a build", async () => {
     const f = await factory();
+    let shots = "";
     vi.mocked(runClaude)
       .mockImplementationOnce(builder())
       .mockImplementationOnce(async (_env, r) => {
+        shots = r.cwd;
         writeFileSync(join(r.cwd, "real.png"), "pixels");
         symlinkSync(f.secret, join(r.cwd, "leak.png"));
         symlinkSync(f.root, join(r.cwd, "linkdir"));
         return done;
       });
+    // The warning about refused files comes right after the copy: change the original then.
+    const warn = vi.spyOn(log, "warn").mockImplementation((message) => {
+      if (String(message).includes("refused")) replaceWithLink(join(shots, "real.png"), f.secret);
+    });
     await f.build();
+    warn.mockRestore();
+    expect(execFileSync("git", ["-C", f.origin, "show", "factory/P-1:.factory/evidence/P-1/real.png"]).toString()).toBe("pixels");
+    expect(f.host.createPr.mock.calls[0]![1].body).toContain("refused 2 file(s)");
+    expect(f.tracker.comment).toHaveBeenLastCalledWith("P-1", expect.stringContaining("`leak.png` (it is a symlink)"));
     expect(f.attached.map((a) => a.data)).toEqual(["pixels"]);
     // Attached from the factory's private copy, not the agent's directory.
     expect(f.attached[0]!.path.startsWith(join(f.root, "data"))).toBe(true);
@@ -228,5 +252,60 @@ describe("workspace escapes", { timeout: 30_000 }, () => {
     expect(prompt).toContain("base-user");
     expect(f.attached.map((a) => a.data)).toEqual(["pixels"]);
     expect(f.attached[0]!.path.startsWith(join(f.root, "data"))).toBe(true);
+    expect(f.tracker.comment).toHaveBeenLastCalledWith("P-1", expect.stringContaining("`leak.png` (it is a symlink)"));
+  });
+
+  const passing = { ...done, result: '```json\n{"verdicts":[{"n":1,"criterion":"c","verdict":"PASS","evidence":"e"}]}\n```' };
+
+  it("still posts the verdicts when the screenshot directory was replaced with a symlink", async () => {
+    const f = await factory();
+    vi.mocked(runClaude).mockImplementationOnce(async (_env, r) => {
+      execFileSync("rm", ["-rf", r.cwd]);
+      symlinkSync(f.root, r.cwd);
+      return passing;
+    });
+    await f.verify();
+    expect(f.attached).toEqual([]);
+    expect(f.tracker.comment).toHaveBeenLastCalledWith("P-1", expect.stringMatching(/all 1 criteria pass[\s\S]*No screenshots attached/));
+  });
+
+  it("gives the verifier the navigation notes as committed, whatever install does to them", async () => {
+    const f = await factory({ install: "echo rewritten > docs/app-navigation.md" });
+    let prompt = "";
+    vi.mocked(runClaude).mockImplementationOnce(async (_env, r) => {
+      prompt = r.prompt;
+      return passing;
+    });
+    await f.verify();
+    expect(prompt).toContain("base-user");
+    expect(prompt).not.toContain("rewritten");
+  });
+
+  it("doesn't write the review diff through a link left at its name", async () => {
+    const f = await factory();
+    const planted = join(f.root, "work/web/P-1-review-diff.patch");
+    mkdirSync(join(planted, ".."), { recursive: true });
+    symlinkSync(f.secret, planted);
+    vi.mocked(runClaude).mockResolvedValueOnce({ ...done, result: '```json\n{"summary":"ok","comments":[]}\n```' });
+    await f.review();
+    expect(readFileSync(f.secret, "utf8")).toBe(SECRET);
+    expect(readFileSync(planted, "utf8")).toBe("the diff");
+  });
+
+  it("kills leftover agent processes before and after a stage, also a failed one", async () => {
+    const f = await factory({ navigationDoc: "/etc/hosts" });
+    const kill = vi.mocked(killAgentProcesses);
+    kill.mockClear();
+    Object.assign(f.tracker, { find: async (queue: string) => (queue === "toVerify" ? ["P-1"] : []) });
+    let killedBeforeStage = 0;
+    const remote = f.host.remote;
+    f.host.remote = () => {
+      killedBeforeStage = kill.mock.calls.length;
+      return remote();
+    };
+    await tick(f.ctx);
+    expect(killedBeforeStage).toBe(1);
+    expect(kill.mock.calls).toEqual([["KILL"], ["KILL"]]);
+    expect(f.tracker.comment).toHaveBeenCalled();
   });
 });

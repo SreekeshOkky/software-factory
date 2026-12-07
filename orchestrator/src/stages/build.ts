@@ -9,7 +9,7 @@ import { holdOnError, preflight } from "../preflight.js";
 import { buildPrompt, evidencePrompt } from "../prompts.js";
 import { agentStatus, checkRedGreen, section, toTestRun } from "../redgreen.js";
 import { loadRepoFactoryYml, protectedViolations, selectMode } from "../repo.js";
-import { readWorkspaceText, snapshotPngs, writeWorkspaceFile } from "../safe-fs.js";
+import { readWorkspaceText, skippedNote, snapshotPngs, writeWorkspaceFile } from "../safe-fs.js";
 import { killAgentProcesses } from "../exec.js";
 import { branchFor, changedFiles, freshClone, git, install, pushBranch, redCommits, removeDir, resetTree, runTests, startApp } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
@@ -159,10 +159,11 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
   // The agent user owns what is in the shots dir, so only copies made now are used from here on.
   const snapshot = join(env.dataDir, "tmp", `${repo.name}-${key}-build-shots`);
   const { files: pngs, skipped } = snapshotPngs(shotsDir, snapshot);
-  if (skipped.length) log.warn(`${key}: ignored screenshots that aren't plain files: ${skipped.join(", ")}`);
+  const refused = skippedNote(skipped);
+  if (refused) log.warn(`${key}: ${refused}`);
   const evidenceRel = `.factory/evidence/${key}`;
   if (pngs.length) {
-    for (const f of pngs) writeWorkspaceFile(dir, join(evidenceRel, basename(f)), readFileSync(join(snapshot, f)));
+    for (const f of pngs) writeWorkspaceFile(dir, join(evidenceRel, basename(f)), readFileSync(f));
     await git(dir, "add", evidenceRel);
     await git(dir, "commit", "-m", `docs: add screenshots for ${key}`, "-m", `Factory-Phase: evidence\n${yml.commit_style.trailer.replace("{KEY}", key)}`);
   }
@@ -189,6 +190,7 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
     "",
     "## Screenshots",
     imgs || "_No screenshots captured._",
+    refused ? `\n> ${refused}` : "",
     evidenceList ? `\n<details><summary>What each screenshot shows</summary>\n\n${evidenceList}\n</details>` : "",
     "",
     "---",
@@ -199,7 +201,7 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
 
   // 5. Ticket: screenshots, comment, status, labels.
   step("updating the ticket");
-  await tracker.attach(key, pngs.map((f) => join(snapshot, f)));
+  await tracker.attach(key, pngs);
   await tracker.comment(
     key,
     [
@@ -209,6 +211,7 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
       "",
       `Red-green verified by the factory (red \`${rg.red.slice(0, 8)}\`, green \`${rg.green.slice(0, 8)}\`). ${pngs.length} screenshot(s) attached.`,
       editedNote,
+      refused,
     ].join("\n"),
   );
   if (cfg.statuses.review) await tracker.transitionTo(key, cfg.statuses.review);
