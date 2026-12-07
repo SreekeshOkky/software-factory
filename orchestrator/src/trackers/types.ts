@@ -69,7 +69,7 @@ export interface Tracker {
   /** Posts a comment. `markdown` is GitHub-flavoured Markdown; convert it to the tracker's markup. */
   comment(key: string, markdown: string): Promise<void>;
 
-  /** Attaches files (PNG screenshots) to the ticket. */
+  /** Attaches files (PNG screenshots, copies only the factory can write) to the ticket. */
   attach(key: string, files: string[]): Promise<void>;
 
   /** Short text for the startup log, e.g. "jira:KAN/web". */
