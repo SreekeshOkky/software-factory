@@ -40,7 +40,8 @@ const issue = (labels: string[] = [LABELS.bootstrap, LABELS.specOk]): Issue => (
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd }).toString();
 
-const PORT = 4879;
+// Random, so a listener left by another run can't make the start check pass.
+const PORT = 20_000 + Math.floor(Math.random() * 20_000);
 const project: Record<string, string> = {
   "factory.yml": [
     "install: node -e 0",
@@ -57,7 +58,7 @@ const project: Record<string, string> = {
 };
 
 /** A bare origin with only a README, a fresh clone of it, and fakes for the tracker and host. */
-function setup() {
+function setup(opts: { onboarded?: boolean; dryRun?: boolean } = {}) {
   // Canonical, as the factory makes WORK_DIR at startup: macOS tmpdir is a symlink.
   const root = realpathSync(mkdtempSync(join(tmpdir(), "boot-")));
   const origin = join(root, "origin.git");
@@ -65,6 +66,10 @@ function setup() {
   sh(root, "init", "--quiet", "--bare", "-b", "main", origin);
   sh(root, "clone", "--quiet", origin, dir);
   writeFileSync(join(dir, "README.md"), "new");
+  for (const [path, text] of opts.onboarded ? Object.entries(project) : []) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
   sh(dir, "add", ".");
   sh(dir, "commit", "--quiet", "-m", "init");
   sh(dir, "push", "--quiet", "origin", "HEAD:main");
@@ -78,6 +83,8 @@ function setup() {
     transitionTo: vi.fn(async () => true),
     comment: vi.fn(async () => {}),
     attach: vi.fn(async () => {}),
+    find: vi.fn(async () => ["P-1"]),
+    getIssue: vi.fn(async () => issue()),
   };
   const host = {
     remote: () => ({ url: origin, env: {} }),
@@ -86,9 +93,9 @@ function setup() {
   };
   const ctx = {
     cfg,
-    env: { dataDir: join(root, "data"), workDir: join(root, "work"), dryRun: false },
+    env: { dataDir: join(root, "data"), workDir: join(root, "work"), dryRun: opts.dryRun ?? false },
     state: new StateStore(join(root, "state.json")),
-    trackers: { for: () => tracker },
+    trackers: { for: () => tracker, route: () => repo },
     hosts: { for: () => host },
     holds: new Map(),
   } as unknown as Ctx;
@@ -98,13 +105,18 @@ function setup() {
 }
 
 /** Fakes the agents: the bootstrapper commits `files`; the evidence agent leaves `shots` behind. */
-function agents(files: Record<string, string>, extra?: (dir: string) => void, shots?: (dir: string) => void) {
+function agents(
+  files: Record<string, string>,
+  extra?: (dir: string) => void,
+  shots?: (dir: string) => void,
+  opts: { after?: (dir: string) => void; evidenceOk?: boolean } = {},
+) {
   const runs: ClaudeRun[] = [];
   vi.mocked(runClaude).mockImplementation(async (_env, r) => {
     runs.push(r);
     if (r.agent !== "project-bootstrapper") {
       shots?.(r.cwd);
-      return { ok: true, result: "none" };
+      return { ok: opts.evidenceOk ?? true, result: "none", subtype: opts.evidenceOk === false ? "error_max_turns" : "success" };
     }
     for (const [path, text] of Object.entries(files)) {
       mkdirSync(dirname(join(r.cwd, path)), { recursive: true });
@@ -113,6 +125,7 @@ function agents(files: Record<string, string>, extra?: (dir: string) => void, sh
     extra?.(r.cwd);
     sh(r.cwd, "add", "-A");
     sh(r.cwd, "commit", "--quiet", "-m", "feat: scaffold");
+    opts.after?.(r.cwd);
     return { ok: true, result: "## Summary\nScaffolded.\n\nSTATUS: DONE" };
   });
   return runs;
@@ -137,13 +150,15 @@ describe("bootstrapStage", SLOW, () => {
     expect(evidence.prompt).not.toContain("hunter2");
   });
 
-  const fails = async (files: Record<string, string>, reason: RegExp, extra?: (dir: string) => void) => {
+  const fails = async (files: Record<string, string>, reason: RegExp, extra?: (dir: string) => void, after?: (dir: string) => void) => {
     const t = setup();
-    agents(files, extra);
+    agents(files, extra, undefined, { after });
     const run = bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence);
     await expect(run).rejects.toThrow(reason);
     await expect(run).rejects.toSatisfy((e) => e instanceof Blocked || e instanceof UnsafePath);
     expect(t.host.createPr).not.toHaveBeenCalled();
+    // Nothing is pushed before the checks pass.
+    expect(sh(t.origin, "branch", "--list", "factory/P-1")).toBe("");
   };
 
   it("blocks a project without factory.yml", async () => {
@@ -258,5 +273,137 @@ describe("bootstrap helpers", () => {
   it("keeps everything when there is no such section", () => {
     const nav = "# N\n## Routes\n| / | home |\n```\n# not a heading\n```\n";
     expect(withoutTestUsers(nav)).toBe(nav);
+  });
+});
+
+describe("what the bootstrap checks catch", SLOW, () => {
+  const blocked = async (files: Record<string, string>, reason: RegExp, extra?: (dir: string) => void, after?: (dir: string) => void) => {
+    const t = setup();
+    agents(files, extra, undefined, { after });
+    await expect(bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence)).rejects.toThrow(reason);
+    expect(sh(t.origin, "branch", "--list", "factory/P-1")).toBe("");
+  };
+
+  it("blocks when install fails", async () => {
+    await blocked({ ...project, "factory.yml": project["factory.yml"]!.replace("node -e 0", "node -e 'process.exit(3)'") }, /doesn't install, test and start/);
+  });
+  it("blocks when check fails", async () => {
+    await blocked({ ...project, "factory.yml": project["factory.yml"]!.replace("test:", "check: node -e 'process.exit(1)'\ntest:") }, /doesn't install, test and start/);
+  });
+  it("blocks a missing CLAUDE.md or navigation doc", async () => {
+    const { "CLAUDE.md": _a, ...noClaude } = project;
+    await blocked(noClaude, /no `CLAUDE\.md`/);
+    const { "docs/app-navigation.md": _b, ...noNav } = project;
+    await blocked(noNav, /no `docs\/app-navigation\.md`/);
+  });
+  it("blocks an invalid factory.yml with a Blocked error", async () => {
+    await blocked({ ...project, "factory.yml": "install: 1" }, /`factory\.yml` is invalid/);
+  });
+  it("proves the committed tree, not the agent's working tree", async () => {
+    // Committed failing; fixed afterwards without committing.
+    await blocked({ ...project, "test.js": "process.exit(1)" }, /doesn't install, test and start/, undefined, (dir) => writeFileSync(join(dir, "test.js"), "process.exit(0)"));
+  });
+  it("checks the branch that gets pushed, even if the agent switched away", async () => {
+    await blocked({ ...project, "test.js": "process.exit(1)" }, /doesn't install, test and start/, undefined, (dir) => {
+      sh(dir, "checkout", "--quiet", "-b", "elsewhere");
+      writeFileSync(join(dir, "test.js"), "process.exit(0)");
+      sh(dir, "commit", "--quiet", "-am", "fix on another branch");
+    });
+  });
+  it("blocks an env file even if a later commit deleted it", async () => {
+    await blocked(project, /touch env files: `\.env`/, (dir) => writeFileSync(join(dir, ".env"), "X=1"), (dir) => {
+      sh(dir, "rm", "--quiet", ".env");
+      sh(dir, "commit", "--quiet", "-m", "chore: drop env");
+    });
+  });
+  it("blocks when the agent made no commits", async () => {
+    const t = setup();
+    vi.mocked(runClaude).mockResolvedValue({ ok: true, result: "STATUS: DONE" });
+    await expect(bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence)).rejects.toThrow("made no commits");
+  });
+  it("blocks on the agent's own BLOCKED, naming its reason", async () => {
+    const t = setup();
+    vi.mocked(runClaude).mockResolvedValue({ ok: true, result: "STATUS: BLOCKED needs a Go toolchain" });
+    await expect(bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence)).rejects.toThrow("needs a Go toolchain");
+  });
+  it("says when the agent ran out of turns", async () => {
+    const t = setup();
+    vi.mocked(runClaude).mockResolvedValue({ ok: false, result: "", subtype: "error_max_turns" });
+    await expect(bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence)).rejects.toThrow(/ran out of turns.*max_turns\.build/);
+  });
+});
+
+describe("what a bootstrap build tells people", SLOW, () => {
+  it("moves the ticket, warns the reviewer and attaches the agent's summary", async () => {
+    const t = setup();
+    agents(project);
+    await bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence);
+    expect(t.tracker.updateLabels).toHaveBeenCalledWith("P-1", [LABELS.building]);
+    expect(t.tracker.transitionTo).toHaveBeenCalledWith("P-1", "In Progress");
+    expect(t.tracker.transitionTo).toHaveBeenCalledWith("P-1", "In Review");
+    const body = t.host.createPr.mock.calls[0]![1].body;
+    expect(body).toContain("Review before merging");
+    expect(body).toContain("Scaffolded.");
+    const comment = t.tracker.comment.mock.calls.at(-1)![1] as string;
+    expect(comment).toContain("PR opened");
+    expect(comment).toContain("installs, tests and starts");
+    expect(comment).toContain("Review before merging");
+    expect(t.ctx.state.get("P-1")?.costUsd).toBeDefined();
+  });
+  it("pushes nothing in a dry run", async () => {
+    const t = setup({ dryRun: true });
+    agents(project);
+    await bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence);
+    expect(sh(t.origin, "branch", "--list", "factory/P-1")).toBe("");
+    expect(t.host.createPr).toHaveBeenCalled();
+  });
+  it("says so when the screenshot agent didn't finish", async () => {
+    const t = setup();
+    agents(project, undefined, undefined, { evidenceOk: false });
+    await bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence);
+    expect(t.host.createPr.mock.calls[0]![1].body).toContain("Screenshot capture failed");
+    expect(t.tracker.comment.mock.calls.at(-1)![1]).toContain("Screenshot capture failed");
+  });
+  it("says so when the ticket has no transition to In Review", async () => {
+    const t = setup();
+    agents(project);
+    t.tracker.transitionTo.mockImplementation(async (_k: string, status: string) => status !== "In Review");
+    await bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence);
+    expect(t.tracker.comment.mock.calls.at(-1)![1]).toContain("Couldn't move this ticket to In Review");
+  });
+  it("keeps an opened PR reviewable if the ticket update fails, and says not to rebuild", async () => {
+    const t = setup();
+    agents(project);
+    t.tracker.attach.mockRejectedValue(new Error("413 too large"));
+    await expect(bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence)).rejects.toThrow(/https:\/\/x\/pr\/7.*413 too large[\s\S]*Don't rebuild/);
+    expect(t.tracker.updateLabels).toHaveBeenLastCalledWith("P-1", [LABELS.prOpen], [LABELS.building]);
+  });
+});
+
+describe("routing guards", SLOW, () => {
+  it("an unlabelled ticket on a repo that isn't onboarded is blocked, and no agent runs", async () => {
+    const t = setup();
+    agents(project);
+    await expect(buildStage(t.ctx, repo, issue([LABELS.specOk]))).rejects.toBeInstanceOf(Blocked);
+    expect(runClaude).not.toHaveBeenCalled();
+  });
+  it("the label does nothing for build once the repo has factory.yml", async () => {
+    const t = setup({ onboarded: true });
+    vi.mocked(runClaude).mockResolvedValue({ ok: true, result: "STATUS: BLOCKED stop here" });
+    await expect(buildStage(t.ctx, repo, issue())).rejects.toThrow("The builder stopped");
+    expect(vi.mocked(runClaude).mock.calls[0]![1].agent).toBe("ticket-builder");
+  });
+  it("nor for spec review: the reviewer runs and no skip comment is posted", async () => {
+    const t = setup({ onboarded: true });
+    vi.mocked(runClaude).mockResolvedValue({ ok: true, result: "no verdict" });
+    await expect(specStage(t.ctx, repo, issue([LABELS.bootstrap]))).rejects.toThrow("didn't return a verdict");
+    expect(vi.mocked(runClaude).mock.calls[0]![1].agent).toBe("ticket-spec-reviewer");
+    expect(t.tracker.comment).not.toHaveBeenCalled();
+  });
+  it("a skipped spec review is said on the ticket and remembered", async () => {
+    const t = setup();
+    await specStage(t.ctx, repo, issue([LABELS.bootstrap]));
+    expect(t.tracker.comment.mock.calls[0]![1]).toContain("Spec review skipped");
+    expect(t.ctx.state.get("P-1")?.specHash).toBeDefined();
   });
 });

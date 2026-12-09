@@ -1,5 +1,6 @@
-// Child-process helpers. Shell commands come from a repo's factory.yml (trusted:
-// it is reviewed in the onboarding PR); everything else uses argv, no shell.
+// Child-process helpers. Shell commands come from a repo's factory.yml (trusted
+// once a human has reviewed it in the onboarding or setup PR; a bootstrap build
+// runs it as the agent user before that review); everything else uses argv, no shell.
 //
 // Trust boundary: anything that runs repo code or model output (Claude, install,
 // tests, the app, git inside a workspace) must pass `asAgent: true`. In the

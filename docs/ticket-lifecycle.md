@@ -39,7 +39,7 @@ Every poll (60 s by default), for each repo, the factory runs: **close → verif
 
 Runs only when `spec_review` in `factory.config.yml` is `advisory` or `required`. Looks at every To Do ticket that doesn't have `factory-building`, `factory-pr-open` or `factory-blocked`, and skips any it has already judged unless the summary or description has changed since.
 
-1. Clones the base branch. If the repo has no `factory.yml`, the ticket is blocked as not onboarded. A `factory-bootstrap` ticket is instead passed with `factory-spec-ok`, without a review or comment.
+1. Clones the base branch. If the repo has no `factory.yml`, the ticket is blocked as not onboarded. A `factory-bootstrap` ticket is instead passed with `factory-spec-ok` and a comment saying the review was skipped.
 2. The **ticket-spec-reviewer** (read-only, Sonnet by default) reads the ticket, `CLAUDE.md`, the navigation notes and as much code as it needs. It checks that:
    - there are numbered acceptance criteria;
    - each one names an observable outcome the verifier can check in a browser, without logging in;
@@ -85,8 +85,10 @@ For a `factory-bootstrap` ticket on a repo with no `factory.yml`:
 
 1. Creates `factory/KEY`, adds `factory-building` and moves the ticket to **In Progress**.
 2. The **project-bootstrapper** creates the project from the ticket and commits it.
-3. The factory removes everything uncommitted, then requires: no `.env*` file added and no nested git repository or submodule; `factory.yml` valid; `CLAUDE.md` and the navigation doc committed; `install`, `check`, `test` and `start` passing. Any failure blocks the ticket.
-4. Screenshots, PR and ticket updates as in a normal build, except that the evidence agent gets no test users.
+3. The factory removes everything uncommitted, then requires: no `.env*` file in any commit and no nested git repository or submodule; `factory.yml` valid; `CLAUDE.md` and the navigation doc committed; `install`, `check`, `test` and `start` passing. Any failure blocks the ticket.
+4. Screenshots, PR and ticket updates as in a normal build, except that the evidence agent gets no test users. If the ticket update fails after the PR opened, the ticket is blocked with a note not to rebuild it.
+
+A failure in step 3 is usually the project's, but an unreachable registry or backend looks the same: read the output before changing the description. A run that hit `max_turns.build` says so.
 
 An empty repo (no commits) counts as a [preflight failure](#preflight-failures), in the spec stage as well: add a first commit. The pause ends when a bootstrap build passes its checks.
 
@@ -130,7 +132,7 @@ Picks tickets in **Done** that don't have `factory-verified`, `factory-verify-fa
   - **PASS**: it saw the behaviour. Thin evidence counts as UNTESTABLE.
   - **FAIL**: it saw something else. A screenshot is attached.
   - **UNTESTABLE**: the criterion is too vague, or it couldn't reach the state the criterion needs.
-- The verifier signs in only to the local app, with a test user listed under "Test users" in `docs/app-navigation.md` (onboarding lists only seeded ones). Without one, criteria behind a login are UNTESTABLE. So are sign-up, password-reset and wrong-password criteria, since the agent never does those. The screenshot step at build time follows the same sign-in rules. It reads the doc from the base branch as it was before the builder ran; verify reads it from the base branch after the merge.
+- The verifier signs in only to the local app, with a test user listed under "Test users" in `docs/app-navigation.md` (onboarding lists only seeded ones). Without one, criteria behind a login are UNTESTABLE. So are sign-up, password-reset and wrong-password criteria, since the agent never does those. The screenshot step at build time follows the same sign-in rules. It reads the doc from the base branch as it was before the builder ran (a new-project build reads it from the PR branch, with test accounts cut out); verify reads it from the base branch after the merge.
 - The factory posts a verdict table and the screenshots to Jira.
   - **Every criterion PASS:** adds `factory-verified`. If `regression_tests: true`, the builder also writes Playwright regression tests on `factory/KEY-regression`, and the factory opens a PR once the suite passes. If that step fails, it only logs a warning. The ticket stays verified.
   - **Anything else:** adds `factory-verify-failed`. This is **not** a block. The ticket stays in Done, and a human decides what to do next ([section 4](#4-resolving-review-and-verifier-comments)).
@@ -141,7 +143,7 @@ Picks tickets in **Done** that don't have `factory-verified`, `factory-verify-fa
 | --- | --- | --- |
 | `factory-enabled` | You, to opt the ticket in | You |
 | `factory-bootstrap` | You, on the setup ticket of a new project | You. It has no effect once the repo has `factory.yml`. |
-| `factory-spec-ok` | Spec review says READY | The factory, if a later review says NEEDS_WORK. You, to force a re-check. |
+| `factory-spec-ok` | Spec review says READY, or the factory passes a `factory-bootstrap` ticket without a review | The factory, if a later review says NEEDS_WORK. You, to force a re-check. |
 | `factory-spec-needs-work` | Spec review says NEEDS_WORK | The factory, if a later review says READY. You, to override or force a re-check. |
 | `factory-building` | Build starts | Build success, or a build block |
 | `factory-pr-open` | PR opened | Never by the factory. You remove it to rebuild. |
@@ -184,7 +186,7 @@ The code is already on the base branch, so there's no PR left to fix.
 
 | Stage | Reason in the comment | Fix |
 | --- | --- | --- |
-| spec | No `factory.yml` on the base branch | Run `onboard-repo` on the repo. The ticket is fine. |
+| spec | No `factory.yml` on the base branch | Run `onboard-repo` on the repo, or for a new project add `factory-bootstrap`. If a setup PR is already open, merge it first. |
 | spec | The spec reviewer didn't return a verdict | Retry |
 | build | "The builder stopped": criteria too vague or unclear | **Description**: add or clarify the acceptance criteria |
 | build | "The builder stopped": blocked by something outside the repo (an API, a decision, another ticket) | Resolve the dependency. Update the description only if the scope changed. |

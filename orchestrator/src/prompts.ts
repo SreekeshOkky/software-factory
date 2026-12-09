@@ -1,6 +1,7 @@
 // Prompts for each agent. Each agent gets only what its job needs: the
-// spec reviewer gets the ticket and a read-only repo, the builder the ticket and repo rules, the reviewer the ticket and diff,
-// the verifier the ticket and the app, never the code.
+// spec reviewer gets the ticket and a read-only repo, the builder (and the
+// bootstrapper, for a new project) the ticket and repo rules, the reviewer the
+// ticket and diff, the verifier the ticket and the app, never the code.
 import type { Issue } from "./trackers/index.js";
 import type { RepoFactoryYml } from "./repo.js";
 

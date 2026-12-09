@@ -213,7 +213,8 @@ criteria end as UNTESTABLE.
   screens the agents can't reach. Don't add seed users or an auth bypass to the
   app without asking.
 - The screenshot step reads this doc from the base branch, so a ticket's own
-  changes to it count only after they are merged.
+  changes to it count only after they are merged. (A new-project build reads it
+  from the PR branch, with the test-accounts section cut out.)
 
 ## Step 6. Self-check
 

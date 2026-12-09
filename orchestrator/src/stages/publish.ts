@@ -11,7 +11,7 @@ import { section } from "../redgreen.js";
 import type { RepoFactoryYml } from "../repo.js";
 import { skippedNote, snapshotPngs, writeWorkspaceFile } from "../safe-fs.js";
 import { branchFor, git, pushBranch, startApp } from "../workspace.js";
-import { hostFor, trackerFor, type Ctx } from "./context.js";
+import { Blocked, hostFor, trackerFor, type Ctx } from "./context.js";
 
 export interface Publish {
   yml: RepoFactoryYml;
@@ -38,7 +38,7 @@ export async function publishPr(ctx: Ctx, repo: RepoEntry, issue: Issue, p: Publ
   const branch = branchFor(key);
   const step = (s: string) => state.step(key, repo.name, "build", s);
 
-  // 3. Evidence: start the app and screenshot each criterion.
+  // Evidence: start the app and screenshot each criterion.
   // Playwright MCP writes named screenshots relative to the agent's cwd, so run
   // the agent from inside the shots dir.
   const shotsDir = join(p.evidenceDir, "shots");
@@ -47,6 +47,7 @@ export async function publishPr(ctx: Ctx, repo: RepoEntry, issue: Issue, p: Publ
   const app = await startApp(yml, dir);
   step("evidence agent taking screenshots");
   let evidenceList = "";
+  let captureNote = "";
   try {
     const ev = await runClaude(env, {
       agent: "evidence-capture",
@@ -59,7 +60,11 @@ export async function publishPr(ctx: Ctx, repo: RepoEntry, issue: Issue, p: Publ
       mcp: { playwrightOutputDir: shotsDir },
     });
     state.update(key, repo.name, { costUsd: ev.costUsd ?? 0 });
-    evidenceList = ev.result;
+    if (ev.ok) evidenceList = ev.result;
+    else {
+      log.warn(`${key}: the screenshot agent didn't finish (${ev.subtype ?? "no result"})`);
+      captureNote = "**Screenshot capture failed**, so there may be none or only some. A human should run the app and check each criterion.";
+    }
   } finally {
     await app.stop();
   }
@@ -67,16 +72,17 @@ export async function publishPr(ctx: Ctx, repo: RepoEntry, issue: Issue, p: Publ
   // The agent user owns what is in the shots dir, so only copies made now are used from here on.
   const snapshot = join(env.dataDir, "tmp", `${repo.name}-${key}-build-shots`);
   const { files: pngs, skipped } = snapshotPngs(shotsDir, snapshot);
-  const refused = skippedNote(skipped);
-  if (refused) log.warn(`${key}: ${refused}`);
+  const refused = [skippedNote(skipped), captureNote].filter(Boolean).join("\n\n");
+  if (skipped.length) log.warn(`${key}: ${skippedNote(skipped)}`);
   const evidenceRel = `.factory/evidence/${key}`;
   if (pngs.length) {
     for (const f of pngs) writeWorkspaceFile(dir, join(evidenceRel, basename(f)), readFileSync(f));
     await git(dir, "add", evidenceRel);
-    await git(dir, "commit", "-m", `docs: add screenshots for ${key}`, "-m", `Factory-Phase: evidence\n${yml.commit_style.trailer.replace("{KEY}", key)}`);
+    // No hooks: the agent could have planted one that stages other files.
+    await git(dir, "-c", "core.hooksPath=/dev/null", "commit", "-m", `docs: add screenshots for ${key}`, "-m", `Factory-Phase: evidence\n${yml.commit_style.trailer.replace("{KEY}", key)}`);
   }
 
-  // 4. Push and open the PR.
+  // Push and open the PR.
   step("pushing and opening the PR");
   if (!env.dryRun) await pushBranch(dir, host.remote(repo), branch);
   const names = pngs.map((f) => basename(f));
@@ -104,22 +110,31 @@ export async function publishPr(ctx: Ctx, repo: RepoEntry, issue: Issue, p: Publ
   const pr = await host.createPr(repo, { head: branch, base: repo.base_branch, title: `${key}: ${issue.summary}`, body });
   state.update(key, repo.name, { prNumber: pr.number, prUrl: pr.url }, { stage: "build", outcome: `PR ${pr.url}` });
 
-  // 5. Ticket: screenshots, comment, status, labels.
+  // Ticket: screenshots, comment, status, labels.
   step("updating the ticket");
-  await tracker.attach(key, pngs);
-  await tracker.comment(
-    key,
-    [
-      `**PR opened:** [${pr.url}](${pr.url})`,
-      "",
-      section(p.reply, "Summary"),
-      "",
-      `${p.proof} ${pngs.length} screenshot(s) attached.`,
-      p.note,
-      refused,
-    ].join("\n"),
-  );
-  if (cfg.statuses.review) await tracker.transitionTo(key, cfg.statuses.review);
+  try {
+    await tracker.attach(key, pngs);
+    const moved = cfg.statuses.review ? await tracker.transitionTo(key, cfg.statuses.review) : true;
+    await tracker.comment(
+      key,
+      [
+        `**PR opened:** [${pr.url}](${pr.url})`,
+        "",
+        section(p.reply, "Summary"),
+        "",
+        `${p.proof} ${pngs.length} screenshot(s) attached.`,
+        p.note,
+        refused,
+        moved ? "" : `Couldn't move this ticket to ${cfg.statuses.review}: the workflow has no such transition from its status.`,
+      ].join("\n"),
+    );
+  } catch (e) {
+    // The PR exists, so keep it reviewable and say where it is. A rebuild would force-push over it.
+    await tracker.updateLabels(key, [LABELS.prOpen], [LABELS.building]).catch((err) => log.error("failed to mark the PR open", err));
+    throw new Blocked(
+      `The PR was opened, [${pr.url}](${pr.url}), but updating this ticket afterwards failed: ${e instanceof Error ? e.message : String(e)}\n\n**Don't rebuild this ticket.** The PR is reviewed and merged as usual: remove \`${LABELS.blocked}\` to let the factory carry on.`,
+    );
+  }
   await tracker.updateLabels(key, [LABELS.prOpen], [LABELS.building]);
   rmSync(snapshot, { recursive: true, force: true });
   log.info(`${key}: PR ${pr.url}`);

@@ -7,12 +7,13 @@ import { runClaude } from "../claude.js";
 import { LABELS, type RepoEntry } from "../config.js";
 import type { Issue } from "../trackers/index.js";
 import { killAgentProcesses } from "../exec.js";
+import { log } from "../log.js";
 import { preflight, PreflightFailed } from "../preflight.js";
 import { bootstrapPrompt } from "../prompts.js";
 import { agentStatus, toTestRun } from "../redgreen.js";
 import { bootstrapViolations, parseRepoFactoryYml, withoutTestUsers, type RepoFactoryYml } from "../repo.js";
 import { readWorkspaceText } from "../safe-fs.js";
-import { branchFor, changedFiles, git, install, resetTree, runTests, startApp } from "../workspace.js";
+import { branchFor, git, install, resetTree, runTests, startApp } from "../workspace.js";
 import { Blocked, trackerFor, type Ctx } from "./context.js";
 import { publishPr } from "./publish.js";
 
@@ -37,6 +38,8 @@ export async function bootstrapStage(ctx: Ctx, repo: RepoEntry, issue: Issue, di
   const step = (s: string) => state.step(key, repo.name, "build", s);
 
   await git(dir, "checkout", "-b", branch);
+  // Recorded now: after the agent has run, its own `origin/*` refs can't be trusted.
+  const baseSha = await git(dir, "rev-parse", "HEAD");
   await tracker.updateLabels(key, [LABELS.building]);
   await tracker.transitionTo(key, cfg.statuses.in_progress);
   state.update(key, repo.name, { branch }, { stage: "build", outcome: "bootstrap started" });
@@ -60,7 +63,10 @@ export async function bootstrapStage(ctx: Ctx, repo: RepoEntry, issue: Issue, di
   state.update(key, repo.name, { costUsd: built.costUsd ?? 0 });
   const status = agentStatus(built.result);
   if (status.status === "BLOCKED") throw new Blocked(`The bootstrap agent stopped:\n\n${status.reason}`);
-  if (!built.ok && status.status !== "DONE") throw new Blocked(`The bootstrap run didn't finish:\n\n${built.result.slice(-2000)}`);
+  if (!built.ok && status.status !== "DONE") {
+    const why = built.subtype === "error_max_turns" ? `It ran out of turns (\`max_turns.build\` is ${cfg.max_turns.build}).` : `It ended with \`${built.subtype ?? "no result"}\`.`;
+    throw new Blocked(`The bootstrap run didn't finish. ${why}\n\n${built.result.slice(-2000)}`);
+  }
   // Anything the agent left running would hold the port.
   await killAgentProcesses("KILL");
 
@@ -68,10 +74,11 @@ export async function bootstrapStage(ctx: Ctx, repo: RepoEntry, issue: Issue, di
   // Drop everything uncommitted and go back to the branch that gets pushed, in case the agent left it.
   await git(dir, "reset", "--hard", "--quiet");
   await git(dir, "checkout", "--quiet", branch);
-  const changed = await changedFiles(dir, repo.base_branch);
-  if (!changed.length) throw new Blocked("The bootstrap agent made no commits.");
-  const bad = bootstrapViolations(changed);
-  if (bad.length) throw new Blocked(`The change adds env files: ${bad.map((f) => `\`${f}\``).join(", ")}. A human has to add those.`);
+  // Every file any commit touched, so an env file added and deleted again still counts: the push carries the history.
+  const touched = [...new Set((await git(dir, "log", "--format=", "--name-only", `${baseSha}..HEAD`)).split("\n").filter(Boolean))];
+  if (!touched.length) throw new Blocked("The bootstrap agent made no commits.");
+  const bad = bootstrapViolations(touched);
+  if (bad.length) throw new Blocked(`The commits touch env files: ${bad.map((f) => `\`${f}\``).join(", ")}. A human has to add those.`);
 
   // A nested repo is a pointer in the commit: its files would pass the checks here and be missing from the push.
   const nested = (await git(dir, "ls-files", "-s")).split("\n").filter((l) => l.startsWith("160000 "));
@@ -107,7 +114,13 @@ export async function bootstrapStage(ctx: Ctx, repo: RepoEntry, issue: Issue, di
     });
   } catch (e) {
     // Here a failure is the change's fault, not the environment's: block the ticket instead of holding builds.
-    if (e instanceof PreflightFailed) throw new Blocked(`The new project doesn't install, test and start from a clean clone:\n\n${e.message}`);
+    if (e instanceof PreflightFailed) {
+      if (e.cause) log.error(e.cause);
+      const out = e.message.includes("```") ? e.message : `\`\`\`\n${e.message.slice(-3000)}\n\`\`\``;
+      throw new Blocked(
+        `The new project doesn't install, test and start from a clean tree. That is usually the project, but a down registry or backend looks the same: read the output before changing the description.\n\n${out}`,
+      );
+    }
     throw e;
   } finally {
     await killAgentProcesses("KILL");

@@ -1,5 +1,6 @@
 // The contract between the factory and a target repo: factory.yml, written by
-// the onboard-repo skill. The factory knows nothing else about a repo.
+// the onboard-repo skill (or by the bootstrap agent for a new project). The
+// factory knows nothing else about a repo.
 import { minimatch } from "minimatch";
 import { parse } from "yaml";
 import { z } from "zod";

@@ -48,13 +48,13 @@ Any failure, except a failed [preflight](#preflight), adds **`factory-blocked`**
 
 The `project-bootstrapper` agent creates the app, tests, `CLAUDE.md`, `factory.yml`, README and `docs/app-navigation.md`. It differs from a normal build:
 - No spec review, preflight or red-green check, since there is nothing to check against.
-- The factory instead deletes every uncommitted file and requires `factory.yml` to be valid, no nested git repository, and `install`, `check`, `test` and `start` to pass. A failure blocks the ticket.
+- The factory instead deletes every uncommitted file and requires `factory.yml` to be valid, `CLAUDE.md` and the navigation doc to be committed, no `.env*` file in any commit, no nested git repository, and `install`, `check`, `test` and `start` to pass. A failure blocks the ticket.
 - It may write `factory.yml`. `.env*` files stay protected, `.env.example` included.
 - The screenshot agent gets no test users, so screens behind a sign-in aren't captured. Any section about test accounts, credentials or passwords is cut from the notes it reads.
 
-Then the PR is reviewed, merged and verified like any other. **Review it carefully before merging:** its `factory.yml` runs for every later ticket. Those commands have already run once, as the restricted `agent` user, before your review.
+Then the PR is reviewed, merged and verified like any other. **Review it carefully before merging:** its `factory.yml` runs for every later ticket. Those commands have already run, as the restricted `agent` user, before your review.
 
-The image has Node 22 and Python 3, and backends come only from [services/](services/README.md). A ticket that needs anything else is blocked. Create feature tickets after the setup PR merges: until then they are blocked as not onboarded. The label does nothing on a repo that already has `factory.yml`.
+The image has Node 22 and Python 3. Backends are SQLite, a service the project starts itself as a normal user, or a stack from [services/](services/README.md). A ticket that needs anything else is blocked. Create feature tickets after the setup PR merges: until then they are blocked as not onboarded (remove `factory-blocked` to retry them). The label does nothing on a repo that already has `factory.yml`.
 
 ### Preflight
 
@@ -97,7 +97,7 @@ How the separation holds:
 - **Cloning:** the factory clones from the code host, then the agent clones that local copy, so the agent's repo never had the token. The token reaches only the factory's own `git clone` and `git push`, as environment variables (no git config file holds it).
 - **Workspace files:** the factory reads `factory.yml`, the navigation doc and screenshots, and writes screenshots and the review diff, through `orchestrator/src/safe-fs.ts`. It refuses symlinks and paths that leave the workspace, so a repo or an agent can't point those at the factory's own files. Screenshots are copied into `/data` first and attached from there. Leftover agent processes are killed before and after each stage.
 - **Pushing:** the agent exports its branch as a `git bundle`. The factory fetches the bundle into its own clean repo and pushes from there, so hooks or config planted in the agent's `.git` never run with the token. Only `factory/*` branches can be pushed.
-- **Protected paths:** `.env`, `.env.*` and `factory.yml` are always protected, on top of the repo's own `protected_paths`.
+- **Protected paths:** `.env`, `.env.*` and `factory.yml` are always protected, on top of the repo's own `protected_paths`. The one exception is a new-project build, which writes `factory.yml` (`.env*` stays protected).
 
 **Still open:**
 - The agent's MCP config (`/work/.agent-runs`) and the temporary repo and bundle used for pushing are also under `/work`, and don't go through `safe-fs.ts` yet.
@@ -106,7 +106,7 @@ How the separation holds:
 - The agent can read its own Claude token.
 - If Rovo MCP is on, the builder's MCP config holds the Jira credentials for the length of its run.
 - The screenshot and verifier agents sign in to the local app with the test users in `docs/app-navigation.md`. Only their instructions limit this; the browser doesn't enforce where credentials go. The builder also has a browser, with no sign-in rule. Screenshots of signed-in pages are attached to the ticket, and build screenshots are committed to the PR branch, so they stay in git history after a merge. Seed fake data only.
-- Commands in `factory.yml` run as `agent` and are trusted, because a human reviews them in the onboarding or setup PR. A bootstrap build runs them once before that review.
+- Commands in `factory.yml` run as `agent` and are trusted, because a human reviews them in the onboarding or setup PR. A bootstrap build has already run them, as `agent`, before that review.
 
 ## Setup
 
@@ -219,8 +219,8 @@ The only thing the factory knows about a repo. `onboard-repo` writes it from [th
 | `test` | The one command that gates the preflight and decides red/green. It must not need secrets or internet access. A local backend from `services/` is allowed. |
 | `start` | Build and serve the production app on `port`, in the foreground. The preflight also runs it, before each build. |
 | `port`, `ready_path` | Where the app listens, and the path polled until it answers (default `/`) |
-| `navigation_doc` | Notes and test users for the screenshot and verifier agents (default `docs/app-navigation.md`). Read from the base branch. It must be a regular file inside the repo: no symlinks, absolute paths or `..` out of it. The same applies to `factory.yml` itself. |
-| `protected_paths` | Globs the builder must not change. `.env*` and `factory.yml` are always added. |
+| `navigation_doc` | Notes and test users for the screenshot and verifier agents (default `docs/app-navigation.md`). Read from the base branch (from the PR branch, with test accounts cut out, in a new-project build). It must be a regular file inside the repo: no symlinks, absolute paths or `..` out of it. The same applies to `factory.yml` itself. |
+| `protected_paths` | Globs the builder must not change. `.env*` and `factory.yml` are always added (a new-project build may write `factory.yml`). |
 | `commit_style` | `prefixes` the builder uses, and a `trailer` (default `Jira: {KEY}`) |
 | `ticket_modes` | Red-test recipes. The first non-default mode whose `match.labels` or `match.issue_types` hits the ticket wins; otherwise `default`, which is required. |
 
