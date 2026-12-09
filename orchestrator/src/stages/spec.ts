@@ -9,6 +9,7 @@ import type { Issue } from "../trackers/index.js";
 import { specPrompt } from "../prompts.js";
 import { loadRepoFactoryYml, selectMode } from "../repo.js";
 import { freshClone } from "../workspace.js";
+import { holdOnError } from "../preflight.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
 
 export type SpecVerdict = "READY" | "NEEDS_WORK";
@@ -28,6 +29,9 @@ export interface SpecReview {
   /** Markdown numbered list the human can paste into the description. */
   suggested_criteria?: string;
 }
+
+export const notOnboarded = (repo: RepoEntry) =>
+  `\`${repo.name}\` has no factory.yml on \`${repo.base_branch}\`, so it isn't onboarded. Run the onboard-repo skill on it first, or, for a new project, add the \`${LABELS.bootstrap}\` label to its setup ticket. If that setup PR is already open, merge it first: this ticket can be retried then.`;
 
 /** What the spec review judges: the text every agent downstream reads. */
 export function specHash(issue: Pick<Issue, "summary" | "description">): string {
@@ -91,9 +95,21 @@ export async function specStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Promis
   const step = (s: string) => state.step(key, repo.name, "spec", s);
   step(`cloning ${repo.base_branch}`);
   const dir = workDirFor(ctx, repo, key, "spec");
-  await freshClone(hostFor(ctx, repo).remote(repo), dir, repo.base_branch);
-  const yml = loadRepoFactoryYml(dir);
-  if (!yml) throw new Blocked(`\`${repo.name}\` has no factory.yml on \`${repo.base_branch}\`, so it isn't onboarded. Run the onboard-repo skill on it first.`);
+  // As in build: a clone that fails (host down, empty repo) isn't this ticket's fault, so builds are held instead.
+  const yml = await holdOnError(async () => {
+    await freshClone(hostFor(ctx, repo).remote(repo), dir, repo.base_branch);
+    return loadRepoFactoryYml(dir);
+  });
+  if (!yml) {
+    if (!issue.labels.includes(LABELS.bootstrap)) throw new Blocked(notOnboarded(repo));
+    // There is no repo to judge a setup ticket against: pass it, so the build queue takes it.
+    step("new project: no spec review");
+    const tracker = trackerFor(ctx, repo);
+    await tracker.comment(key, "**Spec review skipped:** this is a new-project setup ticket, and there is no repo yet to judge it against. The agent builds from the description as it is now.");
+    await tracker.updateLabels(key, [LABELS.specOk], [LABELS.specNeedsWork]);
+    state.update(key, repo.name, { specHash: hash }, { stage: "spec", outcome: "skipped: new project" });
+    return;
+  }
 
   step("spec reviewer reading the ticket");
   const res = await runClaude(env, {

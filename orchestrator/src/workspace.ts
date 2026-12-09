@@ -35,7 +35,13 @@ export async function freshClone(remote: GitRemote, dir: string, branch: string)
   await removeDir(src);
   mkdirSync(join(dir, ".."), { recursive: true });
   // Factory clone over the network (needs the token); agent clone from it (no token).
-  await must("git", ["clone", "--quiet", "--branch", branch, remote.url, src], { env: remote.env });
+  try {
+    await must("git", ["clone", "--quiet", "--branch", branch, remote.url, src], { env: remote.env });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/Remote branch .* not found/.test(msg)) throw new Error(`\`${branch}\` doesn't exist in the repo yet. Add a first commit on it (for example a README).\n${msg}`, { cause: e });
+    throw e;
+  }
   await must("git", ["clone", "--quiet", "--no-hardlinks", "--branch", branch, src, dir], { asAgent: true });
   // The agent clone's `origin/<branch>` now names the base commit the stages diff against.
   await removeDir(src);

@@ -3,6 +3,8 @@
  * vendor must be able to store these on a ticket: no spaces, lowercase.
  */
 export const LABELS = {
+  /** Added by a human, never by the factory: set up a new project in a repo with no factory.yml. */
+  bootstrap: "factory-bootstrap",
   building: "factory-building",
   prOpen: "factory-pr-open",
   reviewed: "factory-reviewed",

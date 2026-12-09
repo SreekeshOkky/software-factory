@@ -14,6 +14,8 @@ The factory works with any repo. Everything repo-specific lives in the target re
 - `docs/app-navigation.md`: navigation notes and local test users for the browser agents
 - a test harness
 
+A brand-new project doesn't need onboarding first: a ticket can [set it up](#starting-a-new-project).
+
 Agents only write code, comments and verdicts. Plain TypeScript code makes every workflow decision: Jira transitions, labels, comments, pushes and PRs.
 
 ## How a ticket flows
@@ -23,7 +25,7 @@ Every poll (60s by default), for each repo, the factory runs these stages in ord
 | Trigger | What happens | Who decides |
 | --- | --- | --- |
 | Ticket in **To Do** with label `factory-enabled`, when `spec_review` is `advisory` or `required` | The `ticket-spec-reviewer` agent reads the ticket and the repo (read-only) and checks that there are numbered acceptance criteria, that each one can be checked in a browser without logging in, and that the ticket fits the repo. The factory comments the verdict and adds `factory-spec-ok` or `factory-spec-needs-work`. With `required`, only `factory-spec-ok` tickets are built. A ticket is checked again whenever its summary or description changes. | The agent advises. With `required`, you override by swapping the labels. |
-| Ticket in **To Do** with label `factory-enabled` (highest priority, then oldest, first) | If the repo has no `factory.yml`, the ticket is blocked as not onboarded. A [preflight](#preflight) installs, tests and starts the untouched base branch, and only then does the ticket move to In Progress. The builder works on a fresh branch `factory/KEY` and commits failing tests (`Factory-Phase: red`), then the implementation. The factory then **checks the TDD claim itself**: exactly one red commit, tests must fail at it and pass at HEAD (a run that times out, is killed or can't execute counts as neither), and no protected path may change. If tests from the red commit were edited later, the PR and Jira comment flag it for a human. The factory starts the app, the `evidence-capture` agent screenshots each criterion, and the factory opens a PR. The screenshots are attached to Jira, and the ticket moves to In Review. | Code. The agent only writes code. |
+| Ticket in **To Do** with label `factory-enabled` (highest priority, then oldest, first) | If the repo has no `factory.yml`, the ticket is blocked as not onboarded, unless it is a [new-project ticket](#starting-a-new-project). A [preflight](#preflight) installs, tests and starts the untouched base branch, and only then does the ticket move to In Progress. The builder works on a fresh branch `factory/KEY` and commits failing tests (`Factory-Phase: red`), then the implementation. The factory then **checks the TDD claim itself**: exactly one red commit, tests must fail at it and pass at HEAD (a run that times out, is killed or can't execute counts as neither), and no protected path may change. If tests from the red commit were edited later, the PR and Jira comment flag it for a human. The factory starts the app, the `evidence-capture` agent screenshots each criterion, and the factory opens a PR. The screenshots are attached to Jira, and the ticket moves to In Review. | Code. The agent only writes code. |
 | PR open | The `pr-reviewer` agent reads the ticket, the diff and CLAUDE.md. It returns comments and a criteria-coverage table as JSON, which the factory posts as a `COMMENT` review. Comments on lines outside the diff go into the review body. | The agent comments. It never approves. |
 | PR **merged** by you | The ticket moves to **Done**. A PR closed without merging blocks the ticket. | You |
 | Ticket in **Done** | The `ticket-verifier` agent checks every criterion on the base branch in a real browser. It sees no code. A PASS/FAIL/UNTESTABLE table and screenshots go to Jira. If `regression_tests: true` and everything passes, the builder writes Playwright regression tests on `factory/KEY-regression`, and the factory opens a PR once the suite passes. | You read the verdict. |
@@ -37,6 +39,22 @@ Any failure, except a failed [preflight](#preflight), adds **`factory-blocked`**
 **To retry:** fix the cause and remove `factory-blocked`.
 - **A failed build** has usually moved the ticket to In Progress, so also move it back to **To Do** if it left it. The rebuild force-pushes `factory/KEY`.
 - **A review, verify or close failure** retries as soon as the label is gone. A PR closed without merging blocks again until you reopen it.
+
+### Starting a new project
+
+1. Create the repo **with at least one commit** (for example, GitHub's "Add a README"). The factory needs a base branch to clone and doesn't create repos.
+2. Add it under `repos` in `factory.config.yml` and restart the factory.
+3. Create a ticket with the labels `factory-enabled` and **`factory-bootstrap`**. The description names the stack and folder structure, with numbered acceptance criteria for the first screen.
+
+The `project-bootstrapper` agent creates the app, tests, `CLAUDE.md`, `factory.yml`, README and `docs/app-navigation.md`. It differs from a normal build:
+- No spec review, preflight or red-green check, since there is nothing to check against.
+- The factory instead deletes every uncommitted file and requires `factory.yml` to be valid, `CLAUDE.md` and the navigation doc to be committed, no `.env*` file in any commit, no nested git repository, and `install`, `check`, `test` and `start` to pass. A failure blocks the ticket.
+- It may write `factory.yml`. `.env*` files stay protected, `.env.example` included.
+- The screenshot agent gets no test users, so screens behind a sign-in aren't captured. Any section about test accounts, credentials or passwords is cut from the notes it reads.
+
+Then the PR is reviewed, merged and verified like any other. **Review it carefully before merging:** its `factory.yml` runs for every later ticket. Those commands have already run, as the restricted `agent` user, before your review.
+
+The image has Node 22 and Python 3. Backends are SQLite, a service the project starts itself as a normal user, or a stack from [services/](services/README.md). A ticket that needs anything else is blocked. Create feature tickets after the setup PR merges: until then they are blocked as not onboarded (remove `factory-blocked` to retry them). The label does nothing on a repo that already has `factory.yml`.
 
 ### Preflight
 
@@ -54,6 +72,7 @@ For every case (what the agents read from a ticket, every block reason, handling
 | Agent | Runs in | Tools | Can't |
 | --- | --- | --- | --- |
 | `ticket-spec-reviewer` | A clone of the base branch | Read/Grep/Glob | Run commands, edit the ticket (the factory comments for it) |
+| `project-bootstrapper` | The clone of a new repo, on `factory/KEY` | Read/Edit/Write/Bash/Grep/Glob, skills, Playwright | The same limits as the builder, except that it writes `factory.yml` |
 | `ticket-builder` | The clone, on `factory/KEY` | Read/Edit/Write/Bash/Grep/Glob, the `red-green` skill, Playwright, and the tracker's MCP server if it has one (Rovo for Jira, if enabled) | `git push`, `gh`, `npm publish`, `vercel` and reading `.env*` are denied. It has no code-host or tracker token in its environment, and a protected-path change blocks the ticket. |
 | `evidence-capture` | An empty screenshots directory | Playwright only | Edit anything |
 | `pr-reviewer` | A clone of the PR branch | Read/Grep/Glob | Run commands, post anything (the factory posts for it) |
@@ -78,7 +97,7 @@ How the separation holds:
 - **Cloning:** the factory clones from the code host, then the agent clones that local copy, so the agent's repo never had the token. The token reaches only the factory's own `git clone` and `git push`, as environment variables (no git config file holds it).
 - **Workspace files:** the factory reads `factory.yml`, the navigation doc and screenshots, and writes screenshots and the review diff, through `orchestrator/src/safe-fs.ts`. It refuses symlinks and paths that leave the workspace, so a repo or an agent can't point those at the factory's own files. Screenshots are copied into `/data` first and attached from there. Leftover agent processes are killed before and after each stage.
 - **Pushing:** the agent exports its branch as a `git bundle`. The factory fetches the bundle into its own clean repo and pushes from there, so hooks or config planted in the agent's `.git` never run with the token. Only `factory/*` branches can be pushed.
-- **Protected paths:** `.env`, `.env.*` and `factory.yml` are always protected, on top of the repo's own `protected_paths`.
+- **Protected paths:** `.env`, `.env.*` and `factory.yml` are always protected, on top of the repo's own `protected_paths`. The one exception is a new-project build, which writes `factory.yml` (`.env*` stays protected).
 
 **Still open:**
 - The agent's MCP config (`/work/.agent-runs`) and the temporary repo and bundle used for pushing are also under `/work`, and don't go through `safe-fs.ts` yet.
@@ -87,7 +106,7 @@ How the separation holds:
 - The agent can read its own Claude token.
 - If Rovo MCP is on, the builder's MCP config holds the Jira credentials for the length of its run.
 - The screenshot and verifier agents sign in to the local app with the test users in `docs/app-navigation.md`. Only their instructions limit this; the browser doesn't enforce where credentials go. The builder also has a browser, with no sign-in rule. Screenshots of signed-in pages are attached to the ticket, and build screenshots are committed to the PR branch, so they stay in git history after a merge. Seed fake data only.
-- Commands in `factory.yml` run as `agent` and are trusted, because a human reviews them in the onboarding PR.
+- Commands in `factory.yml` run as `agent` and are trusted, because a human reviews them in the onboarding or setup PR. A bootstrap build has already run them, as `agent`, before that review.
 
 ## Setup
 
@@ -129,6 +148,8 @@ cp .env.example .env   # fill it in
 Some repos need a real backend, such as Supabase, for their tests and running app. Each stack is a separate compose file in `services/`, switched on with `COMPOSE_FILE` in `.env`: see [services/README.md](services/README.md). If you know a repo needs one, enable it now. Otherwise `onboard-repo` tells you which one it needs.
 
 ### 6. Onboard each repo
+Skip this for a brand-new project: its first ticket [sets it up](#starting-a-new-project).
+
 Run the `onboard-repo` skill on the repo, either in Claude Code on your machine or in the container. Load it from `plugins/factory/` as a plugin, or copy `plugins/factory/skills/onboard-repo/` into `~/.claude/skills/`. Then run:
 ```
 /onboard-repo [path-to-repo] [--base <branch>] [--factory <path>] [--no-pr]
@@ -176,8 +197,8 @@ Mounted read-only into the container, so edits need only a restart.
 | `statuses.todo` / `in_progress` / `review` / `done` | (required, `review` optional) | Exact status names in your Jira workflow |
 | `enable_label` | `factory-enabled` | Only tickets with this label are touched |
 | `spec_review` | `off` | Spec review before build. `advisory` comments on weak tickets but builds them anyway. `required` builds only tickets labelled `factory-spec-ok`. |
-| `max_turns.spec` / `build` / `evidence` / `review` / `verify` | `30` / `150` / `40` / `40` / `60` | Turn budget per agent run |
-| `models.spec` / `build` / `review` / `verify` | `sonnet` / `opus` / `opus` / `sonnet` | `claude --model` alias per role. The evidence agent uses `verify`; regression tests use `build`. |
+| `max_turns.spec` / `build` / `evidence` / `review` / `verify` | `30` / `150` / `40` / `40` / `60` | Turn budget per agent run. A new-project build uses `build`. |
+| `models.spec` / `build` / `review` / `verify` | `sonnet` / `opus` / `opus` / `sonnet` | `claude --model` alias per role. The evidence agent uses `verify`; regression tests and new-project builds use `build`. |
 | `regression_tests` | `false` | Open a Playwright regression-test PR after a fully passing verification |
 | `repos[]` | (at least one) | `name`, `git`, `base_branch` (default `main`), `tracker` and `host` |
 | `repos[].host` | inferred for `github.com` | `type` (the code host: `github`) plus that host's options. Required when the git URL isn't on a known hostname. |
@@ -198,8 +219,8 @@ The only thing the factory knows about a repo. `onboard-repo` writes it from [th
 | `test` | The one command that gates the preflight and decides red/green. It must not need secrets or internet access. A local backend from `services/` is allowed. |
 | `start` | Build and serve the production app on `port`, in the foreground. The preflight also runs it, before each build. |
 | `port`, `ready_path` | Where the app listens, and the path polled until it answers (default `/`) |
-| `navigation_doc` | Notes and test users for the screenshot and verifier agents (default `docs/app-navigation.md`). Read from the base branch. It must be a regular file inside the repo: no symlinks, absolute paths or `..` out of it. The same applies to `factory.yml` itself. |
-| `protected_paths` | Globs the builder must not change. `.env*` and `factory.yml` are always added. |
+| `navigation_doc` | Notes and test users for the screenshot and verifier agents (default `docs/app-navigation.md`). Read from the base branch (from the PR branch, with test accounts cut out, in a new-project build). It must be a regular file inside the repo: no symlinks, absolute paths or `..` out of it. The same applies to `factory.yml` itself. |
+| `protected_paths` | Globs the builder must not change. `.env*` and `factory.yml` are always added (a new-project build may write `factory.yml`). |
 | `commit_style` | `prefixes` the builder uses, and a `trailer` (default `Jira: {KEY}`) |
 | `ticket_modes` | Red-test recipes. The first non-default mode whose `match.labels` or `match.issue_types` hits the ticket wins; otherwise `default`, which is required. |
 
@@ -250,7 +271,7 @@ The `pre-push` hook refuses any push to `main`, so changes land through a PR. It
 
 Layout:
 - `orchestrator/src/index.ts`: the poll loop
-- `stages/*`: one file per lifecycle step (`build`, `review`, `close`, `verify`), plus the shared `context.ts` and blocking logic
+- `stages/*`: one file per lifecycle step (`spec`, `build`, `review`, `close`, `verify`), `bootstrap.ts` for new projects and `publish.ts` for opening the PR, plus the shared `context.ts` and blocking logic
 - `preflight.ts`: the base-branch check that runs before the builder
 - `redgreen.ts`: the TDD check
 - `repo.ts`: the `factory.yml` contract, ticket modes and protected paths

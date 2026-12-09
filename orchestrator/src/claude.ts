@@ -37,6 +37,8 @@ export interface ClaudeResult {
   costUsd?: number;
   turns?: number;
   sessionId?: string;
+  /** How the run ended, e.g. "success" or "error_max_turns". Unset if it produced no result. */
+  subtype?: string;
 }
 
 export function mcpConfig(needs: McpNeeds = {}): object {
@@ -120,7 +122,7 @@ export async function runClaude(env: Env, r: ClaudeRun): Promise<ClaudeResult> {
   const ok = res.code === 0 && !final.is_error && final.subtype === "success";
   const cost = final.total_cost_usd !== undefined ? `$${final.total_cost_usd.toFixed(2)}` : "?";
   log[ok ? "info" : "warn"](`claude ${r.label} ${ok ? "done" : `ended: ${final.subtype}`}: ${mins} min, ${final.num_turns ?? "?"} turns, ${tools} tool calls, ${cost}`);
-  return { ok, result: final.result ?? "", costUsd: final.total_cost_usd, turns: final.num_turns, sessionId: final.session_id };
+  return { ok, result: final.result ?? "", costUsd: final.total_cost_usd, turns: final.num_turns, sessionId: final.session_id, subtype: final.subtype };
 }
 
 interface StreamEvent {

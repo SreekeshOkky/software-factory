@@ -1,19 +1,21 @@
 // To Do -> preflight -> In Progress -> (red, green, evidence) -> PR -> In Review.
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { runClaude } from "../claude.js";
 import { LABELS, type RepoEntry } from "../config.js";
 import type { Issue } from "../trackers/index.js";
 import { log } from "../log.js";
 import { holdOnError, preflight } from "../preflight.js";
-import { buildPrompt, evidencePrompt } from "../prompts.js";
-import { agentStatus, checkRedGreen, section, toTestRun } from "../redgreen.js";
+import { buildPrompt } from "../prompts.js";
+import { agentStatus, checkRedGreen, toTestRun } from "../redgreen.js";
 import { loadRepoFactoryYml, protectedViolations, selectMode } from "../repo.js";
-import { readWorkspaceText, skippedNote, snapshotPngs, writeWorkspaceFile } from "../safe-fs.js";
+import { readWorkspaceText } from "../safe-fs.js";
 import { killAgentProcesses } from "../exec.js";
-import { branchFor, changedFiles, freshClone, git, install, pushBranch, redCommits, removeDir, resetTree, runTests, startApp } from "../workspace.js";
+import { branchFor, changedFiles, freshClone, git, install, redCommits, removeDir, resetTree, runTests, startApp } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
-import { specHash } from "./spec.js";
+import { bootstrapStage, isBootstrap } from "./bootstrap.js";
+import { publishPr } from "./publish.js";
+import { notOnboarded, specHash } from "./spec.js";
 
 /**
  * With `spec_review: required`, builds only a ticket whose current text passed the spec review.
@@ -54,7 +56,10 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
     // so they are read from the base branch before any repo code or agent runs.
     return { yml, nav: (yml && readWorkspaceText(dir, yml.navigation_doc)) || "" };
   });
-  if (!yml) throw new Blocked(`\`${repo.name}\` has no factory.yml on \`${repo.base_branch}\`, so it isn't onboarded. Run the onboard-repo skill on it first.`);
+  if (!yml) {
+    if (isBootstrap(queued)) return bootstrapStage(ctx, repo, queued, dir, evidenceDir);
+    throw new Blocked(notOnboarded(repo));
+  }
   await git(dir, "checkout", "-b", branch);
   const test = async () => toTestRun(await runTests(yml, dir));
 
@@ -149,92 +154,19 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
     ? `**Check this:** tests from the red commit were changed after it: ${testsEdited.map((f) => `\`${f}\``).join(", ")}. Compare with \`git diff ${rg.red.slice(0, 8)} ${rg.green.slice(0, 8)} -- ${testsEdited.join(" ")}\` to make sure no assertion was weakened.`
     : "";
 
-  // 3. Evidence: start the app and screenshot each criterion.
-  // Playwright MCP writes named screenshots relative to the agent's cwd, so run
-  // the agent from inside the shots dir.
-  const shotsDir = join(evidenceDir, "shots");
-  mkdirSync(shotsDir, { recursive: true });
-  step("starting the app for screenshots");
-  const app = await startApp(yml, dir);
-  step("evidence agent taking screenshots");
-  let evidenceList = "";
-  try {
-    const ev = await runClaude(env, {
-      agent: "evidence-capture",
-      label: `${key}-evidence`,
-      cwd: shotsDir,
-      prompt: evidencePrompt(issue, app.url, nav),
-      maxTurns: cfg.max_turns.evidence,
-      model: cfg.models.verify,
-      allowedTools: ["mcp__playwright__*"],
-      mcp: { playwrightOutputDir: shotsDir },
-    });
-    state.update(key, repo.name, { costUsd: ev.costUsd ?? 0 });
-    evidenceList = ev.result;
-  } finally {
-    await app.stop();
-  }
-
-  // The agent user owns what is in the shots dir, so only copies made now are used from here on.
-  const snapshot = join(env.dataDir, "tmp", `${repo.name}-${key}-build-shots`);
-  const { files: pngs, skipped } = snapshotPngs(shotsDir, snapshot);
-  const refused = skippedNote(skipped);
-  if (refused) log.warn(`${key}: ${refused}`);
-  const evidenceRel = `.factory/evidence/${key}`;
-  if (pngs.length) {
-    for (const f of pngs) writeWorkspaceFile(dir, join(evidenceRel, basename(f)), readFileSync(f));
-    await git(dir, "add", evidenceRel);
-    await git(dir, "commit", "-m", `docs: add screenshots for ${key}`, "-m", `Factory-Phase: evidence\n${yml.commit_style.trailer.replace("{KEY}", key)}`);
-  }
-
-  // 4. Push and open the PR.
-  step("pushing and opening the PR");
-  if (!env.dryRun) await pushBranch(dir, host.remote(repo), branch);
-  const names = pngs.map((f) => basename(f));
-  const imgs = names.map((n) => `![${n}](${host.fileUrl(repo, branch, `${evidenceRel}/${n}`)})`).join("\n");
-  const body = [
-    `Implements [${key}](${issue.url}): ${issue.summary}`,
-    "",
-    "## Summary",
-    section(built.result, "Summary") || "(builder gave no summary)",
-    "",
-    "## Acceptance criteria",
-    section(built.result, "Acceptance criteria") || "(builder gave no table)",
-    "",
-    "## Red-green (checked by the factory)",
-    `- Red: \`${rg.red.slice(0, 8)}\` - test suite **failed** as expected`,
-    `- Green: \`${rg.green.slice(0, 8)}\` - full test suite **passed**`,
-    `- Mode: \`${mode.name}\``,
-    editedNote ? `\n> ${editedNote}` : "",
-    "",
-    "## Screenshots",
-    imgs || "_No screenshots captured._",
-    refused ? `\n> ${refused}` : "",
-    evidenceList ? `\n<details><summary>What each screenshot shows</summary>\n\n${evidenceList}\n</details>` : "",
-    "",
-    "---",
-    "Opened by the software factory. A review agent will comment; a human merges.",
-  ].join("\n");
-  const pr = await host.createPr(repo, { head: branch, base: repo.base_branch, title: `${key}: ${issue.summary}`, body });
-  state.update(key, repo.name, { prNumber: pr.number, prUrl: pr.url }, { stage: "build", outcome: `PR ${pr.url}` });
-
-  // 5. Ticket: screenshots, comment, status, labels.
-  step("updating the ticket");
-  await tracker.attach(key, pngs);
-  await tracker.comment(
-    key,
-    [
-      `**PR opened:** [${pr.url}](${pr.url})`,
-      "",
-      section(built.result, "Summary"),
-      "",
-      `Red-green verified by the factory (red \`${rg.red.slice(0, 8)}\`, green \`${rg.green.slice(0, 8)}\`). ${pngs.length} screenshot(s) attached.`,
-      editedNote,
-      refused,
-    ].join("\n"),
-  );
-  if (cfg.statuses.review) await tracker.transitionTo(key, cfg.statuses.review);
-  await tracker.updateLabels(key, [LABELS.prOpen], [LABELS.building]);
-  rmSync(snapshot, { recursive: true, force: true });
-  log.info(`${key}: PR ${pr.url}`);
+  await publishPr(ctx, repo, issue, {
+    yml,
+    dir,
+    evidenceDir,
+    nav,
+    reply: built.result,
+    checks: [
+      "## Red-green (checked by the factory)",
+      `- Red: \`${rg.red.slice(0, 8)}\` - test suite **failed** as expected`,
+      `- Green: \`${rg.green.slice(0, 8)}\` - full test suite **passed**`,
+      `- Mode: \`${mode.name}\``,
+    ],
+    proof: `Red-green verified by the factory (red \`${rg.red.slice(0, 8)}\`, green \`${rg.green.slice(0, 8)}\`).`,
+    note: editedNote,
+  });
 }

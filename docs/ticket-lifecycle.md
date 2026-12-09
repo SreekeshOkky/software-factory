@@ -39,7 +39,7 @@ Every poll (60 s by default), for each repo, the factory runs: **close → verif
 
 Runs only when `spec_review` in `factory.config.yml` is `advisory` or `required`. Looks at every To Do ticket that doesn't have `factory-building`, `factory-pr-open` or `factory-blocked`, and skips any it has already judged unless the summary or description has changed since.
 
-1. Clones the base branch. If the repo has no `factory.yml`, the ticket is blocked as not onboarded.
+1. Clones the base branch. If the repo has no `factory.yml`, the ticket is blocked as not onboarded. A `factory-bootstrap` ticket is instead passed with `factory-spec-ok` and a comment saying the review was skipped.
 2. The **ticket-spec-reviewer** (read-only, Sonnet by default) reads the ticket, `CLAUDE.md`, the navigation notes and as much code as it needs. It checks that:
    - there are numbered acceptance criteria;
    - each one names an observable outcome the verifier can check in a browser, without logging in;
@@ -65,7 +65,7 @@ If a ticket's text changes after `factory-spec-ok`, it is checked again before i
 
 Picks the highest-priority To Do ticket (oldest first) that doesn't have `factory-building`, `factory-pr-open` or `factory-blocked`. With `spec_review: required`, it must also have `factory-spec-ok` and not `factory-spec-needs-work`, and its text must not have changed since that verdict.
 
-1. Clones the base branch. If the repo has no `factory.yml`, the ticket is blocked as not onboarded.
+1. Clones the base branch. If the repo has no `factory.yml`, the ticket is blocked as not onboarded, unless it has `factory-bootstrap`: then it follows [New project](#new-project-bootstrap) instead of the steps below.
 2. Creates branch `factory/KEY` and runs the **preflight**: `install`, `check`, `test` and `start` on the untouched base commit. If the clone or any of these fails, the build stops here and [the repo's builds are held](#preflight-failures). The ticket is not blocked. Afterwards the factory discards the files the preflight changed or created (ignored files stay) and checks that the ticket is still in the build queue.
 3. Adds `factory-building`, moves the ticket to **In Progress**, comments "Factory started building" and picks a **mode** from `factory.yml` by label or issue type (for example `content` for a blog post).
 4. The **builder** works red-green: it commits failing tests (`Factory-Phase: red`), then the implementation. If the ticket is too vague to test, or blocked by something outside the repo, it stops with `STATUS: BLOCKED` and a reason. That is a valid outcome, not an error.
@@ -78,6 +78,19 @@ Picks the highest-priority To Do ticket (oldest first) that doesn't have `factor
    If tests from the red commit were edited later, the ticket isn't blocked. The PR and the Jira comment are flagged so a human can check that no assertion was weakened.
 6. Starts the app. The **evidence agent** screenshots each criterion, and the screenshots are committed under `.factory/evidence/KEY/`.
 7. Pushes the branch and opens the PR. It attaches the screenshots to Jira and comments with the PR link. Then it moves the ticket to **In Review** (if `statuses.review` is set), and swaps `factory-building` for `factory-pr-open`.
+
+#### New project (bootstrap)
+
+For a `factory-bootstrap` ticket on a repo with no `factory.yml`:
+
+1. Creates `factory/KEY`, adds `factory-building` and moves the ticket to **In Progress**.
+2. The **project-bootstrapper** creates the project from the ticket and commits it.
+3. The factory removes everything uncommitted, then requires: no `.env*` file in any commit and no nested git repository or submodule; `factory.yml` valid; `CLAUDE.md` and the navigation doc committed; `install`, `check`, `test` and `start` passing. Any failure blocks the ticket.
+4. Screenshots, PR and ticket updates as in a normal build, except that the evidence agent gets no test users. If the ticket update fails after the PR opened, the ticket is blocked with a note not to rebuild it.
+
+A failure in step 3 is usually the project's, but an unreachable registry or backend looks the same: read the output before changing the description. A run that hit `max_turns.build` says so.
+
+An empty repo (no commits) counts as a [preflight failure](#preflight-failures), in the spec stage as well: add a first commit. The pause ends when a bootstrap build passes its checks.
 
 #### Preflight failures
 
@@ -119,7 +132,7 @@ Picks tickets in **Done** that don't have `factory-verified`, `factory-verify-fa
   - **PASS**: it saw the behaviour. Thin evidence counts as UNTESTABLE.
   - **FAIL**: it saw something else. A screenshot is attached.
   - **UNTESTABLE**: the criterion is too vague, or it couldn't reach the state the criterion needs.
-- The verifier signs in only to the local app, with a test user listed under "Test users" in `docs/app-navigation.md` (onboarding lists only seeded ones). Without one, criteria behind a login are UNTESTABLE. So are sign-up, password-reset and wrong-password criteria, since the agent never does those. The screenshot step at build time follows the same sign-in rules. It reads the doc from the base branch as it was before the builder ran; verify reads it from the base branch after the merge.
+- The verifier signs in only to the local app, with a test user listed under "Test users" in `docs/app-navigation.md` (onboarding lists only seeded ones). Without one, criteria behind a login are UNTESTABLE. So are sign-up, password-reset and wrong-password criteria, since the agent never does those. The screenshot step at build time follows the same sign-in rules. It reads the doc from the base branch as it was before the builder ran (a new-project build reads it from the PR branch, with test accounts cut out); verify reads it from the base branch after the merge.
 - The factory posts a verdict table and the screenshots to Jira.
   - **Every criterion PASS:** adds `factory-verified`. If `regression_tests: true`, the builder also writes Playwright regression tests on `factory/KEY-regression`, and the factory opens a PR once the suite passes. If that step fails, it only logs a warning. The ticket stays verified.
   - **Anything else:** adds `factory-verify-failed`. This is **not** a block. The ticket stays in Done, and a human decides what to do next ([section 4](#4-resolving-review-and-verifier-comments)).
@@ -129,7 +142,8 @@ Picks tickets in **Done** that don't have `factory-verified`, `factory-verify-fa
 | Label | Added when | Removed by |
 | --- | --- | --- |
 | `factory-enabled` | You, to opt the ticket in | You |
-| `factory-spec-ok` | Spec review says READY | The factory, if a later review says NEEDS_WORK. You, to force a re-check. |
+| `factory-bootstrap` | You, on the setup ticket of a new project | You. It has no effect once the repo has `factory.yml`. |
+| `factory-spec-ok` | Spec review says READY, or the factory passes a `factory-bootstrap` ticket without a review | The factory, if a later review says NEEDS_WORK. You, to force a re-check. |
 | `factory-spec-needs-work` | Spec review says NEEDS_WORK | The factory, if a later review says READY. You, to override or force a re-check. |
 | `factory-building` | Build starts | Build success, or a build block |
 | `factory-pr-open` | PR opened | Never by the factory. You remove it to rebuild. |
@@ -172,11 +186,13 @@ The code is already on the base branch, so there's no PR left to fix.
 
 | Stage | Reason in the comment | Fix |
 | --- | --- | --- |
-| spec | No `factory.yml` on the base branch | Run `onboard-repo` on the repo. The ticket is fine. |
+| spec | No `factory.yml` on the base branch | Run `onboard-repo` on the repo, or for a new project add `factory-bootstrap`. If a setup PR is already open, merge it first. |
 | spec | The spec reviewer didn't return a verdict | Retry |
 | build | "The builder stopped": criteria too vague or unclear | **Description**: add or clarify the acceptance criteria |
 | build | "The builder stopped": blocked by something outside the repo (an API, a decision, another ticket) | Resolve the dependency. Update the description only if the scope changed. |
-| build | No `factory.yml` on the base branch | Run `onboard-repo` on the repo. The ticket is fine. |
+| build | No `factory.yml` on the base branch | Run `onboard-repo` on the repo, or for a new project add `factory-bootstrap`. |
+| build | "The bootstrap agent stopped": a toolchain or service is missing | Add it to the factory (Dockerfile or `services/`), or change the stack in the description |
+| build | The new project is incomplete, adds env files, or doesn't install, test and start | Retry. If it repeats, make the description more specific. |
 | build | Change touches protected paths | A human makes that change, or you split the ticket (edit the description) |
 | build | Red-green check failed (no red commit, more than one, tests pass at red, tests fail at HEAD, a test run didn't finish) | Often a one-off, so retry. If it keeps happening, the ticket is probably too big or unclear: tighten or split it. |
 | build | Builder made no commits, or the run didn't finish (turn budget) | Retry. If it repeats, split the ticket or raise `max_turns.build`. |

@@ -2,6 +2,8 @@
 // passes its tests and starts in this environment. A failure here isn't the
 // ticket's fault (the code host or a backend is down, or the base branch is
 // broken), so no ticket is blocked: the repo's builds are held and retried later.
+// A bootstrap build reuses `preflight()` on the new project, where a failure is
+// the change's own, and blocks the ticket instead.
 import { inconclusive, type TestRun } from "./redgreen.js";
 
 /** The environment or the base branch can't get a build started. */

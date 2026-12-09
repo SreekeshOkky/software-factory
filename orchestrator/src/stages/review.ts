@@ -4,7 +4,7 @@ import { lastJsonBlock, runClaude } from "../claude.js";
 import { LABELS, type RepoEntry } from "../config.js";
 import type { ReviewComment } from "../hosts/index.js";
 import type { Issue } from "../trackers/index.js";
-import { reviewPrompt } from "../prompts.js";
+import { addsFactoryYml, reviewPrompt } from "../prompts.js";
 import { writeWorkspaceFile } from "../safe-fs.js";
 import { branchFor, freshClone } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
@@ -58,7 +58,7 @@ export async function reviewStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Prom
     agent: "pr-reviewer",
     label: `${issue.key}-review`,
     cwd: dir,
-    prompt: reviewPrompt(issue, diffPath, pr.url),
+    prompt: reviewPrompt(issue, diffPath, pr.url, addsFactoryYml(diff)),
     maxTurns: cfg.max_turns.review,
     model: cfg.models.review,
     allowedTools: ["Read", "Grep", "Glob"],
