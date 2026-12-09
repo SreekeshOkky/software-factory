@@ -85,10 +85,10 @@ For a `factory-bootstrap` ticket on a repo with no `factory.yml`:
 
 1. Creates `factory/KEY`, adds `factory-building` and moves the ticket to **In Progress**.
 2. The **project-bootstrapper** creates the project from the ticket and commits it.
-3. The factory removes everything uncommitted, then requires: no `.env*` file added; `factory.yml` valid; `CLAUDE.md` and the navigation doc committed; `install`, `check`, `test` and `start` passing. Any failure blocks the ticket.
+3. The factory removes everything uncommitted, then requires: no `.env*` file added and no nested git repository or submodule; `factory.yml` valid; `CLAUDE.md` and the navigation doc committed; `install`, `check`, `test` and `start` passing. Any failure blocks the ticket.
 4. Screenshots, PR and ticket updates as in a normal build, except that the evidence agent gets no test users.
 
-An empty repo (no commits) counts as a [preflight failure](#preflight-failures): add a first commit.
+An empty repo (no commits) counts as a [preflight failure](#preflight-failures), in the spec stage as well: add a first commit. The pause ends when a bootstrap build passes its checks.
 
 #### Preflight failures
 

@@ -63,8 +63,10 @@ It deletes every uncommitted and ignored file, then requires:
 - Never create `.env` or `.env.*` files, `.env.example` included: list the
   variables in `README.md`.
 - No `git push`, `gh`, publishing or deploying.
-- No real accounts, keys or passwords anywhere. Under "Test users" in the
-  navigation doc write `None.` unless your own seed creates them locally.
+- Don't create nested git repos (no `git init` in a subfolder, no scaffolding
+  tool that leaves a `.git`): the push would lose their files.
+- No real accounts, keys or passwords anywhere. Under a `## Test users`
+  heading in the navigation doc write `None.` unless your own seed creates them locally.
 - Build what the ticket asks and no further features.
 
 When you finish, end your reply with:

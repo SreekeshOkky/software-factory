@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runClaude, type ClaudeRun } from "../src/claude.js";
 import { LABELS, parseFactoryConfig } from "../src/config.js";
-import { reviewPrompt } from "../src/prompts.js";
+import { addsFactoryYml, reviewPrompt } from "../src/prompts.js";
+import { PreflightFailed } from "../src/preflight.js";
 import { bootstrapViolations, withoutTestUsers } from "../src/repo.js";
 import { UnsafePath } from "../src/safe-fs.js";
 import { bootstrapStage } from "../src/stages/bootstrap.js";
@@ -149,6 +150,22 @@ describe("bootstrapStage", SLOW, () => {
     const { "factory.yml": _, ...rest } = project;
     await fails(rest, /no `factory\.yml`/);
   });
+  it("blocks nested git repositories, whose files the push would lose", async () => {
+    await fails(project, /nested git repositories or submodules: `web`/, (dir) => {
+      mkdirSync(join(dir, "web"));
+      writeFileSync(join(dir, "web/app.js"), "x");
+      sh(join(dir, "web"), "init", "--quiet", "-b", "main");
+      sh(join(dir, "web"), "add", ".");
+      sh(join(dir, "web"), "commit", "--quiet", "-m", "inner");
+    });
+  });
+  it("ends an earlier build hold once the new project checks out", async () => {
+    const t = setup();
+    agents(project);
+    t.ctx.holds.set("web", { retryAt: Date.now() + 3_600_000, reported: true, failures: 2 });
+    await bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence);
+    expect(t.ctx.holds.has("web")).toBe(false);
+  });
   it("blocks env files", async () => {
     await fails({ ...project, ".env.example": "X=" }, /env files/);
   });
@@ -200,9 +217,22 @@ describe("new-project routing", SLOW, () => {
     await buildStage(t.ctx, repo, issue());
     expect(runs[0]!.agent).toBe("project-bootstrapper");
   });
-  it("tells the reviewer what to check", () => {
-    expect(reviewPrompt(issue(), "d", "u")).toContain("new project");
-    expect(reviewPrompt(issue([]), "d", "u")).not.toContain("new project");
+  it("tells the reviewer about a new project only when the PR adds factory.yml", () => {
+    expect(reviewPrompt(issue(), "d", "u", true)).toContain("new project");
+    // The label stays on the ticket after the setup PR merges; a rebuild is a normal PR.
+    expect(reviewPrompt(issue(), "d", "u", false)).not.toContain("new project");
+    const added = "diff --git a/factory.yml b/factory.yml\nnew file mode 100644\n--- /dev/null\n+++ b/factory.yml\n";
+    expect(addsFactoryYml(added)).toBe(true);
+    expect(addsFactoryYml(added.replace("new file mode 100644\n--- /dev/null", "index 1..2 100644\n--- a/factory.yml"))).toBe(false);
+  });
+  it("holds builds instead of blocking when the repo has no commits yet", async () => {
+    const t = setup();
+    const empty = join(t.dir, "..", "empty.git");
+    sh(t.dir, "init", "--quiet", "--bare", "-b", "main", empty);
+    t.host.remote = () => ({ url: empty, env: {} });
+    const run = specStage(t.ctx, repo, issue([LABELS.bootstrap]));
+    await expect(run).rejects.toBeInstanceOf(PreflightFailed);
+    await expect(run).rejects.toThrow("Add a first commit");
   });
 });
 
@@ -210,8 +240,23 @@ describe("bootstrap helpers", () => {
   it("allows factory.yml but no env files", () => {
     expect(bootstrapViolations(["factory.yml", "src/a.js", ".env", "api/.env.local"])).toEqual([".env", "api/.env.local"]);
   });
-  it("drops the Test users section, subsections included", () => {
-    const out = withoutTestUsers("# N\n## Test users\nsecret1\n### Admin\nsecret2\n## Routes\nkeep");
-    expect(out).toBe("# N\n## Routes\nkeep");
+  it.each([
+    ["sub-sections", "# N\n## Test users\nsecret\n### Admin\nsecret\n## Routes\nkeep"],
+    ["a nested sub-section that matches too", "# N\n## Test users\nsecret\n### Local test users\nsecret\n### Admin\nsecret\n## Routes\nkeep"],
+    ["CRLF line endings", "# N\r\n## Test users\r\nsecret\r\n## Routes\r\nkeep"],
+    ["a comment in a code block", "# N\n## Test users\n```sh\n# seed\nsecret\n```\n## Routes\nkeep"],
+    ["another name for it", "# N\n## Test accounts\nsecret\n## Routes\nkeep"],
+    ["a setext heading", "# N\nTest users\n----------\nsecret\n## Routes\nkeep"],
+    ["a bold line", "# N\n**Test users**\nsecret\n## Routes\nkeep"],
+    ["a credentials heading", "# N\n## Demo credentials\nsecret\n## Routes\nkeep"],
+  ])("drops the test accounts section, with %s", (_, nav) => {
+    const out = withoutTestUsers(nav);
+    expect(out).not.toContain("secret");
+    expect(out).toContain("## Routes");
+    expect(out).toContain("keep");
+  });
+  it("keeps everything when there is no such section", () => {
+    const nav = "# N\n## Routes\n| / | home |\n```\n# not a heading\n```\n";
+    expect(withoutTestUsers(nav)).toBe(nav);
   });
 });

@@ -48,9 +48,9 @@ Any failure, except a failed [preflight](#preflight), adds **`factory-blocked`**
 
 The `project-bootstrapper` agent creates the app, tests, `CLAUDE.md`, `factory.yml`, README and `docs/app-navigation.md`. It differs from a normal build:
 - No spec review, preflight or red-green check, since there is nothing to check against.
-- The factory instead deletes every uncommitted file and requires `factory.yml` to be valid, and `install`, `check`, `test` and `start` to pass. A failure blocks the ticket.
+- The factory instead deletes every uncommitted file and requires `factory.yml` to be valid, no nested git repository, and `install`, `check`, `test` and `start` to pass. A failure blocks the ticket.
 - It may write `factory.yml`. `.env*` files stay protected, `.env.example` included.
-- The screenshot agent gets no test users, so screens behind a sign-in aren't captured.
+- The screenshot agent gets no test users, so screens behind a sign-in aren't captured. Any section about test accounts, credentials or passwords is cut from the notes it reads.
 
 Then the PR is reviewed, merged and verified like any other. **Review it carefully before merging:** its `factory.yml` runs for every later ticket. Those commands have already run once, as the restricted `agent` user, before your review.
 

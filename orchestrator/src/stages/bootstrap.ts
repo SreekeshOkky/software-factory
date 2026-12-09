@@ -73,8 +73,13 @@ export async function bootstrapStage(ctx: Ctx, repo: RepoEntry, issue: Issue, di
   const bad = bootstrapViolations(changed);
   if (bad.length) throw new Blocked(`The change adds env files: ${bad.map((f) => `\`${f}\``).join(", ")}. A human has to add those.`);
 
-  // Ignored files go too, so what is proven below is what gets pushed.
-  await git(dir, "clean", "-fdxq");
+  // A nested repo is a pointer in the commit: its files would pass the checks here and be missing from the push.
+  const nested = (await git(dir, "ls-files", "-s")).split("\n").filter((l) => l.startsWith("160000 "));
+  if (nested.length) {
+    throw new Blocked(`The commits contain nested git repositories or submodules: ${nested.map((l) => `\`${l.split("\t")[1]}\``).join(", ")}. The project must be plain files in this repo.`);
+  }
+  // Ignored files go too (`-ff`: nested repos as well), so what is proven below is what gets pushed.
+  await git(dir, "clean", "-ffdxq");
   const text = committed(dir, "factory.yml");
   let yml: RepoFactoryYml;
   try {
@@ -107,6 +112,8 @@ export async function bootstrapStage(ctx: Ctx, repo: RepoEntry, issue: Issue, di
   } finally {
     await killAgentProcesses("KILL");
   }
+  // The clone, install, test and start all work here, so an earlier outage is over.
+  ctx.holds.delete(repo.name);
   await resetTree(dir);
   state.update(key, repo.name, {}, { stage: "build", outcome: "bootstrap checks passed" });
 

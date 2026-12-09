@@ -70,19 +70,46 @@ export function bootstrapViolations(changed: string[]): string[] {
   return protectedViolations(changed, []).filter((f) => f !== "factory.yml");
 }
 
-/** Navigation notes without their "Test users" section, for notes no human has reviewed. */
+/** Headings that introduce accounts. Matching is deliberately loose: dropping too much costs a note, too little leaks a login. */
+const SENSITIVE = /test\s+(users?|accounts?|logins?|credentials?)|credentials?|passwords?/i;
+
+/** The heading a line starts or ends, as its level (1-6, or 7 for a bold line standing in for one) and text. */
+function headingAt(lines: string[], i: number): { level: number; text: string } | undefined {
+  const line = lines[i]!;
+  const atx = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+  if (atx) return { level: atx[1]!.length, text: atx[2]! };
+  const bold = /^\s*(\*\*|__)(.+?)\1\s*:?\s*$/.exec(line);
+  if (bold) return { level: 7, text: bold[2]! };
+  const next = lines[i + 1];
+  if (next !== undefined && line.trim() && !/^\s*([-*+>|]|\d+[.)])/.test(line)) {
+    const under = /^\s{0,3}(=+|-+)\s*$/.exec(next);
+    if (under) return { level: under[1]![0] === "=" ? 1 : 2, text: line };
+  }
+  return undefined;
+}
+
+/**
+ * Navigation notes without any section about test accounts: its heading may be
+ * ATX, setext or a bold line, sub-sections go with it, and code blocks can't
+ * end it. For notes no human has reviewed, so it drops too much rather than too little.
+ */
 export function withoutTestUsers(nav: string): string {
-  let skipping = 0;
-  return nav
-    .split("\n")
-    .filter((line) => {
-      const heading = /^\s*(#{1,6})\s+(.*)$/.exec(line);
-      if (heading) {
-        const level = heading[1]!.length;
-        if (/test\s+users/i.test(heading[2]!)) skipping = level;
-        else if (level <= skipping) skipping = 0;
-      }
-      return skipping === 0;
-    })
-    .join("\n");
+  const lines = nav.replace(/\r\n?/g, "\n").split("\n");
+  const out: string[] = [];
+  let skipping = 0; // level of the heading that began the dropped section, 0 when keeping
+  let fence: string | undefined;
+  lines.forEach((line, i) => {
+    const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = undefined;
+    } else if (mark) {
+      fence = mark;
+    } else {
+      const h = headingAt(lines, i);
+      // A sub-section of a dropped one stays dropped.
+      if (h && !(skipping && h.level > skipping)) skipping = SENSITIVE.test(h.text) ? h.level : 0;
+    }
+    if (!skipping) out.push(line);
+  });
+  return out.join("\n");
 }

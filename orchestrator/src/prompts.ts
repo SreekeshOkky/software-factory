@@ -1,7 +1,6 @@
 // Prompts for each agent. Each agent gets only what its job needs: the
 // spec reviewer gets the ticket and a read-only repo, the builder the ticket and repo rules, the reviewer the ticket and diff,
 // the verifier the ticket and the app, never the code.
-import { LABELS } from "./labels.js";
 import type { Issue } from "./trackers/index.js";
 import type { RepoFactoryYml } from "./repo.js";
 
@@ -80,11 +79,14 @@ export function evidencePrompt(issue: Issue, appUrl: string, navigation: string)
   ].join("\n");
 }
 
-export function reviewPrompt(issue: Issue, diffPath: string, prUrl: string): string {
+/** The PR adds factory.yml, so it sets up a new project. Read from the diff itself, not from a label. */
+export const addsFactoryYml = (diff: string): boolean => /^diff --git a\/factory\.yml b\/factory\.yml\nnew file mode/m.test(diff);
+
+export function reviewPrompt(issue: Issue, diffPath: string, prUrl: string, newProject = false): string {
   return [
     `Review the pull request ${prUrl}.`,
     `The full diff is in \`${diffPath}\`. Read it first. The PR branch is checked out in your working directory, and CLAUDE.md is at its root.`,
-    ...(issue.labels.includes(LABELS.bootstrap)
+    ...(newProject
       ? ["", "This PR sets up a new project, so there is no red commit. Also check that every `factory.yml` command is safe and really tests something, that test users are local seeded accounts, and that the stack is the one the ticket names."]
       : []),
     "",
