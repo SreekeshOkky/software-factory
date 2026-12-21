@@ -1,0 +1,28 @@
+name: Knowledge graph
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the stale-note check needs the merge base
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: orchestrator/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: orchestrator
+      - run: npm run graph:check -- --base "origin/$BASE_REF"
+        working-directory: orchestrator
+        env:
+          BASE_REF: ${{ github.base_ref }}

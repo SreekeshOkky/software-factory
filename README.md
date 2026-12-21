@@ -269,6 +269,12 @@ git config core.hooksPath .githooks
 ```
 The `pre-push` hook refuses any push to `main`, so changes land through a PR. It runs only on your machine and `git push --no-verify` skips it. GitHub doesn't protect `main` because branch protection on a private repo needs GitHub Pro.
 
+When you change code, update the notes in `knowledge-graph/` whose `source` lists the changed files, then run:
+```bash
+cd orchestrator && npm run graph:sync
+```
+It updates the dependency links and lists the notes to check. The `Knowledge graph` workflow runs `npm run graph:check` on every PR: it fails on broken links, missing notes and out-of-date dependencies, and warns when a note may be stale.
+
 Layout:
 - `orchestrator/src/index.ts`: the poll loop
 - `stages/*`: one file per lifecycle step (`spec`, `build`, `review`, `close`, `verify`), `bootstrap.ts` for new projects and `publish.ts` for opening the PR, plus the shared `context.ts` and blocking logic
@@ -288,6 +294,7 @@ Layout:
 - `docker/claude-home/`: the agents, the `red-green` skill and the deny rules, installed as the `agent` user's `~/.claude`
 - `docker/agent-exec`, `docker/sudoers-factory`, `docker/entrypoint.sh`: the user separation and container setup
 - `plugins/factory/`: the `onboard-repo` skill with its templates and stack references
+- `knowledge-graph/`: an Obsidian vault that explains the project. `orchestrator/scripts/graph-sync.mjs` keeps its code links current.
 
 ## Known limits
 - **One ticket at a time.** The dev server port and the preview data are shared.
