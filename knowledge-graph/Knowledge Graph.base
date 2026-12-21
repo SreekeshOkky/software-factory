@@ -1,0 +1,72 @@
+filters:
+  and:
+    - file.ext == "md"
+    - file.hasProperty("kind")
+formulas:
+  link_count: file.links.length
+properties:
+  file.name:
+    displayName: Note
+  note.kind:
+    displayName: Kind
+  note.summary:
+    displayName: Summary
+  note.source:
+    displayName: Source files
+  note.depends_on:
+    displayName: Depends on
+  note.tested_by:
+    displayName: Tested by
+  note.tests:
+    displayName: Tests
+  formula.link_count:
+    displayName: Links out
+views:
+  - type: table
+    name: By kind
+    groupBy:
+      property: kind
+      direction: ASC
+    order:
+      - file.name
+      - summary
+      - formula.link_count
+    sort:
+      - property: file.name
+        direction: ASC
+  - type: table
+    name: Code map
+    filters:
+      or:
+        - kind == "module"
+        - kind == "stage"
+    order:
+      - file.name
+      - source
+      - depends_on
+      - tested_by
+    sort:
+      - property: file.name
+        direction: ASC
+  - type: table
+    name: Not imported by a test
+    filters:
+      and:
+        - or:
+            - kind == "module"
+            - kind == "stage"
+        - '!file.hasProperty("tested_by")'
+    order:
+      - file.name
+      - source
+      - summary
+  - type: table
+    name: Test coverage
+    filters:
+      and:
+        - kind == "test"
+    order:
+      - file.name
+      - source
+      - tests
+      - summary

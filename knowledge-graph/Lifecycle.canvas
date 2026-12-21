@@ -1,0 +1,287 @@
+{
+  "nodes": [
+    {
+      "id": "6fefb78787df3c1e",
+      "type": "group",
+      "x": -1000,
+      "y": 410,
+      "width": 3320,
+      "height": 390,
+      "label": "Agents",
+      "color": "6"
+    },
+    {
+      "id": "2435821437a5e6fd",
+      "type": "text",
+      "x": -1360,
+      "y": 70,
+      "width": 260,
+      "height": 160,
+      "text": "**Jira: To Do**\n\nTicket labelled `factory-enabled`"
+    },
+    {
+      "id": "5369683faa1b620b",
+      "type": "file",
+      "x": 0,
+      "y": 0,
+      "width": 360,
+      "height": 300,
+      "file": "Stages/Build Stage.md"
+    },
+    {
+      "id": "92a5fc235960e3cf",
+      "type": "file",
+      "x": 480,
+      "y": 0,
+      "width": 360,
+      "height": 300,
+      "file": "Stages/Review Stage.md"
+    },
+    {
+      "id": "bfee8bf6e7d20bb0",
+      "type": "file",
+      "x": 960,
+      "y": 0,
+      "width": 360,
+      "height": 300,
+      "file": "Concepts/Human Merge Gate.md"
+    },
+    {
+      "id": "ae7d5d58492ffb88",
+      "type": "file",
+      "x": 1440,
+      "y": 0,
+      "width": 360,
+      "height": 300,
+      "file": "Stages/Close Stage.md"
+    },
+    {
+      "id": "5aeaab08ca435989",
+      "type": "file",
+      "x": 1920,
+      "y": 0,
+      "width": 360,
+      "height": 300,
+      "file": "Stages/Verify Stage.md"
+    },
+    {
+      "id": "fec596f097a46065",
+      "type": "file",
+      "x": -200,
+      "y": 460,
+      "width": 360,
+      "height": 300,
+      "file": "Agents/Ticket Builder.md"
+    },
+    {
+      "id": "c164d96feacdd495",
+      "type": "file",
+      "x": 200,
+      "y": 460,
+      "width": 360,
+      "height": 300,
+      "file": "Agents/Evidence Capture.md"
+    },
+    {
+      "id": "53f7a974dc3ee63c",
+      "type": "file",
+      "x": 600,
+      "y": 460,
+      "width": 360,
+      "height": 300,
+      "file": "Agents/PR Reviewer.md"
+    },
+    {
+      "id": "dbd7caca06394294",
+      "type": "file",
+      "x": 1920,
+      "y": 460,
+      "width": 360,
+      "height": 300,
+      "file": "Agents/Ticket Verifier.md"
+    },
+    {
+      "id": "884ba764dd1e57ed",
+      "type": "file",
+      "x": 2400,
+      "y": 0,
+      "width": 360,
+      "height": 300,
+      "file": "Stages/Regression Tests.md"
+    },
+    {
+      "id": "20d6aba7cc2dc0cb",
+      "type": "file",
+      "x": 960,
+      "y": -480,
+      "width": 360,
+      "height": 300,
+      "file": "Concepts/Blocking and Retry.md"
+    },
+    {
+      "id": "9652c9318d886f60",
+      "type": "file",
+      "x": -960,
+      "y": 0,
+      "width": 360,
+      "height": 300,
+      "file": "Stages/Spec Stage.md"
+    },
+    {
+      "id": "c22bd8607d29e7cd",
+      "type": "file",
+      "x": -960,
+      "y": 460,
+      "width": 360,
+      "height": 300,
+      "file": "Agents/Ticket Spec Reviewer.md"
+    },
+    {
+      "id": "1199f0865bbee73c",
+      "type": "file",
+      "x": -480,
+      "y": -480,
+      "width": 360,
+      "height": 300,
+      "file": "Modules/Preflight.md"
+    }
+  ],
+  "edges": [
+    {
+      "id": "303d6e0fd212978a",
+      "fromNode": "2435821437a5e6fd",
+      "fromSide": "right",
+      "toNode": "9652c9318d886f60",
+      "toSide": "left",
+      "label": "picked up"
+    },
+    {
+      "id": "b0d981243d945da1",
+      "fromNode": "5369683faa1b620b",
+      "fromSide": "right",
+      "toNode": "92a5fc235960e3cf",
+      "toSide": "left",
+      "label": "PR opened"
+    },
+    {
+      "id": "1d95ef9888b8757f",
+      "fromNode": "92a5fc235960e3cf",
+      "fromSide": "right",
+      "toNode": "bfee8bf6e7d20bb0",
+      "toSide": "left",
+      "label": "comments posted"
+    },
+    {
+      "id": "38fa81b39e0c0948",
+      "fromNode": "bfee8bf6e7d20bb0",
+      "fromSide": "right",
+      "toNode": "ae7d5d58492ffb88",
+      "toSide": "left",
+      "label": "merged"
+    },
+    {
+      "id": "9a551c2e9b58755e",
+      "fromNode": "ae7d5d58492ffb88",
+      "fromSide": "right",
+      "toNode": "5aeaab08ca435989",
+      "toSide": "left",
+      "label": "ticket Done"
+    },
+    {
+      "id": "84d4d17d4aa36291",
+      "fromNode": "5aeaab08ca435989",
+      "fromSide": "right",
+      "toNode": "884ba764dd1e57ed",
+      "toSide": "left",
+      "label": "all PASS, optional"
+    },
+    {
+      "id": "ac8f8e5544e146f7",
+      "fromNode": "5369683faa1b620b",
+      "fromSide": "bottom",
+      "toNode": "fec596f097a46065",
+      "toSide": "top",
+      "label": "writes code"
+    },
+    {
+      "id": "c5f7b8b4f731f758",
+      "fromNode": "5369683faa1b620b",
+      "fromSide": "bottom",
+      "toNode": "c164d96feacdd495",
+      "toSide": "top",
+      "label": "screenshots"
+    },
+    {
+      "id": "cb5d7d5c096cf93b",
+      "fromNode": "92a5fc235960e3cf",
+      "fromSide": "bottom",
+      "toNode": "53f7a974dc3ee63c",
+      "toSide": "top",
+      "label": "reviews"
+    },
+    {
+      "id": "5e4ba9e72156574d",
+      "fromNode": "5aeaab08ca435989",
+      "fromSide": "bottom",
+      "toNode": "dbd7caca06394294",
+      "toSide": "top",
+      "label": "checks criteria"
+    },
+    {
+      "id": "e7d31ebf70f90b82",
+      "fromNode": "5369683faa1b620b",
+      "fromSide": "top",
+      "toNode": "20d6aba7cc2dc0cb",
+      "toSide": "left",
+      "label": "fails"
+    },
+    {
+      "id": "48a8b4d18e92c061",
+      "fromNode": "92a5fc235960e3cf",
+      "fromSide": "top",
+      "toNode": "20d6aba7cc2dc0cb",
+      "toSide": "bottom",
+      "label": "fails"
+    },
+    {
+      "id": "adacae1361a59a96",
+      "fromNode": "ae7d5d58492ffb88",
+      "fromSide": "top",
+      "toNode": "20d6aba7cc2dc0cb",
+      "toSide": "bottom",
+      "label": "closed unmerged"
+    },
+    {
+      "id": "e18d7ac01c4b71f4",
+      "fromNode": "5aeaab08ca435989",
+      "fromSide": "top",
+      "toNode": "20d6aba7cc2dc0cb",
+      "toSide": "right",
+      "label": "fails"
+    },
+    {
+      "id": "14b9d150f412b2b7",
+      "fromNode": "9652c9318d886f60",
+      "fromSide": "right",
+      "toNode": "5369683faa1b620b",
+      "toSide": "left",
+      "label": "ready"
+    },
+    {
+      "id": "693d025dab291c88",
+      "fromNode": "9652c9318d886f60",
+      "fromSide": "bottom",
+      "toNode": "c22bd8607d29e7cd",
+      "toSide": "top",
+      "label": "judges the ticket"
+    },
+    {
+      "id": "6530e126f246b6f3",
+      "fromNode": "5369683faa1b620b",
+      "fromSide": "left",
+      "toNode": "1199f0865bbee73c",
+      "toSide": "bottom",
+      "label": "base branch broken: builds held"
+    }
+  ]
+}
