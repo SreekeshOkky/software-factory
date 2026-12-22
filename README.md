@@ -25,7 +25,7 @@ Every poll (60s by default), for each repo, the factory runs these stages in ord
 | Trigger | What happens | Who decides |
 | --- | --- | --- |
 | Ticket in **To Do** with label `factory-enabled`, when `spec_review` is `advisory` or `required` | The `ticket-spec-reviewer` agent reads the ticket and the repo (read-only) and checks that there are numbered acceptance criteria, that each one can be checked in a browser without logging in, and that the ticket fits the repo. The factory comments the verdict and adds `factory-spec-ok` or `factory-spec-needs-work`. With `required`, only `factory-spec-ok` tickets are built. A ticket is checked again whenever its summary or description changes. | The agent advises. With `required`, you override by swapping the labels. |
-| Ticket in **To Do** with label `factory-enabled` (highest priority, then oldest, first) | If the repo has no `factory.yml`, the ticket is blocked as not onboarded, unless it is a [new-project ticket](#starting-a-new-project). A [preflight](#preflight) installs, tests and starts the untouched base branch, and only then does the ticket move to In Progress. The builder works on a fresh branch `factory/KEY` and commits failing tests (`Factory-Phase: red`), then the implementation. The factory then **checks the TDD claim itself**: exactly one red commit, tests must fail at it and pass at HEAD (a run that times out, is killed or can't execute counts as neither), and no protected path may change. If tests from the red commit were edited later, the PR and Jira comment flag it for a human. The factory starts the app, the `evidence-capture` agent screenshots each criterion, and the factory opens a PR. The screenshots are attached to Jira, and the ticket moves to In Review. | Code. The agent only writes code. |
+| Ticket in **To Do** with label `factory-enabled` (highest priority, then oldest, first) | If the repo has no `factory.yml`, the ticket is blocked as not onboarded, unless it is a [new-project ticket](#starting-a-new-project). A [preflight](#preflight) installs, tests and starts the untouched base branch, and only then does the ticket move to In Progress. The builder works on a fresh branch `factory/KEY` and commits failing tests (`Factory-Phase: red`), then the implementation. The factory then **checks the TDD claim itself**: exactly one red commit, tests must fail at it and pass at HEAD (a run that times out, is killed or can't execute counts as neither), and no protected path may change. It checks a clean clone of `factory/KEY`, so uncommitted files and work on other branches don't count. If tests from the red commit were edited later, the PR and Jira comment flag it for a human. The factory starts the app, the `evidence-capture` agent screenshots each criterion, and the factory opens a PR. The screenshots are attached to Jira, and the ticket moves to In Review. | Code. The agent only writes code. |
 | PR open | The `pr-reviewer` agent reads the ticket, the diff and CLAUDE.md. It returns comments and a criteria-coverage table as JSON, which the factory posts as a `COMMENT` review. Comments on lines outside the diff go into the review body. | The agent comments. It never approves. |
 | PR **merged** by you | The ticket moves to **Done**. A PR closed without merging blocks the ticket. | You |
 | Ticket in **Done** | The `ticket-verifier` agent checks every criterion on the base branch in a real browser. It sees no code. A PASS/FAIL/UNTESTABLE table and screenshots go to Jira. If `regression_tests: true` and everything passes, the builder writes Playwright regression tests on `factory/KEY-regression`, and the factory opens a PR once the suite passes. | You read the verdict. |
@@ -96,11 +96,11 @@ How the separation holds:
 - **The tokens:** a different uid can't read the orchestrator's `/proc/<pid>/environ`, so the agent can't see the factory's tokens.
 - **Cloning:** the factory clones from the code host, then the agent clones that local copy, so the agent's repo never had the token. The token reaches only the factory's own `git clone` and `git push`, as environment variables (no git config file holds it).
 - **Workspace files:** the factory reads `factory.yml`, the navigation doc and screenshots, and writes screenshots and the review diff, through `orchestrator/src/safe-fs.ts`. It refuses symlinks and paths that leave the workspace, so a repo or an agent can't point those at the factory's own files. Screenshots are copied into `/data` first and attached from there. Leftover agent processes are killed before and after each stage.
-- **Pushing:** the agent exports its branch as a `git bundle`. The factory fetches the bundle into its own clean repo and pushes from there, so hooks or config planted in the agent's `.git` never run with the token. Only `factory/*` branches can be pushed.
+- **Pushing:** the agent exports its branch as a `git bundle`. The factory fetches the bundle into its own private repo, checks that the branch is still the commit it verified plus at most its screenshots, and pushes from there, so hooks or config planted in the agent's `.git` never run with the token. Only `factory/*` branches can be pushed.
 - **Protected paths:** `.env`, `.env.*` and `factory.yml` are always protected, on top of the repo's own `protected_paths`. The one exception is a new-project build, which writes `factory.yml` (`.env*` stays protected).
 
 **Still open:**
-- The agent's MCP config (`/work/.agent-runs`) and the temporary repo and bundle used for pushing are also under `/work`, and don't go through `safe-fs.ts` yet.
+- The agent's MCP config (`/work/.agent-runs`) and the bundle used for pushing are also under `/work`, and don't go through `safe-fs.ts` yet.
 - Agents can reach any enabled backend stack in `services/` and know its test secrets, so keep real data out of them.
 - Agents have unrestricted outbound network access, so they could send repo contents elsewhere. Use an egress proxy if that matters to you.
 - The agent can read its own Claude token.
@@ -182,7 +182,7 @@ Run one tick and exit (useful for debugging):
 docker compose run --rm factory node /app/orchestrator/dist/index.js --once
 ```
 
-On `SIGTERM` (`docker compose stop`), the factory finishes the current stage, then exits.
+On `docker compose stop`, `down` or a recreating `up`, the factory finishes the current stage, then exits. A build can take well over an hour, so the command waits up to 3 hours (`stop_grace_period`). To stop at once, use `docker compose kill`: at the next start, an interrupted build is blocked with a comment, and other stages run again.
 
 ## Configuration
 
@@ -267,7 +267,7 @@ Turn on the repo's git hooks once per clone:
 ```bash
 git config core.hooksPath .githooks
 ```
-The `pre-push` hook refuses any push to `main`, so changes land through a PR. It runs only on your machine and `git push --no-verify` skips it. GitHub doesn't protect `main` because branch protection on a private repo needs GitHub Pro.
+The `pre-push` hook refuses any push to `main`, so changes land through a PR. It runs only on your machine and `git push --no-verify` skips it, but GitHub enforces the same rule: `main` is protected, for admins too. Changes need a PR with the `Typecheck, test, build` and `Docker build` checks passing, and force pushes and deletion are blocked. If you rename either CI job, update the required checks in the branch protection settings, or PRs can't merge.
 
 When you change code, update the notes in `knowledge-graph/` whose `source` lists the changed files, then run:
 ```bash

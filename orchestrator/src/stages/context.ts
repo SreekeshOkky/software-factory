@@ -37,7 +37,15 @@ export const hostFor = (ctx: Ctx, repo: RepoEntry): CodeHost => ctx.hosts.for(re
 export const workDirFor = (ctx: Ctx, repo: RepoEntry, key: string, stage: string) => join(ctx.env.workDir, repo.name, `${key}-${stage}`);
 
 /** Thrown for expected stops (not onboarded, red didn't fail, ...): blocks the ticket with a clear reason. */
-export class Blocked extends Error {}
+export class Blocked extends Error {
+  constructor(
+    message: string,
+    /** Labels to add along with `factory-blocked`. */
+    readonly addLabels: string[] = [],
+  ) {
+    super(message);
+  }
+}
 
 /** How to retry a blocked stage. A build only starts from the To Do status, and it may have moved the ticket on. */
 export function retryHint(stage: string, todoStatus: string): string {
@@ -46,13 +54,42 @@ export function retryHint(stage: string, todoStatus: string): string {
   return `Fix the cause and ${label}, and the factory will retry this stage.`;
 }
 
-/** Marks a ticket blocked with a tracker comment, so a human sees why. */
-export async function block(ctx: Ctx, issue: Issue, repo: RepoEntry, stage: string, reason: string, removeLabels: string[] = []) {
+/**
+ * Marks a ticket blocked with a tracker comment, so a human sees why. The block is saved
+ * first: if the tracker is down, `finishBlocks` completes it later, also after a restart.
+ */
+export async function block(ctx: Ctx, issue: Pick<Issue, "key">, repo: RepoEntry, stage: string, reason: string, removeLabels: string[] = [], addLabels: string[] = []) {
   log.warn(`${issue.key} blocked in ${stage}: ${reason}`);
-  ctx.state.update(issue.key, repo.name, { lastError: reason }, { stage, outcome: "blocked" });
+  const pendingBlock = {
+    stage,
+    comment: `**Factory stopped (${stage})**\n\n${reason}\n\n${retryHint(stage, ctx.cfg.statuses.todo)}`,
+    addLabels: [...addLabels, LABELS.blocked],
+    removeLabels,
+  };
+  ctx.state.update(issue.key, repo.name, { lastError: reason, pendingBlock }, { stage, outcome: "blocked" });
+  await finishBlock(ctx, issue.key, repo);
+}
+
+/** Does what is left of a ticket's block. Labels go first: they are what keeps the ticket out of the queues, and can be set twice. */
+async function finishBlock(ctx: Ctx, key: string, repo: RepoEntry) {
+  const pending = ctx.state.get(key)?.pendingBlock;
+  if (!pending) return;
   const tracker = trackerFor(ctx, repo);
-  await tracker.comment(issue.key, `**Factory stopped (${stage})**\n\n${reason}\n\n${retryHint(stage, ctx.cfg.statuses.todo)}`);
-  await tracker.updateLabels(issue.key, [LABELS.blocked], removeLabels);
+  try {
+    if (!pending.labelled) {
+      await tracker.updateLabels(key, pending.addLabels, pending.removeLabels);
+      ctx.state.update(key, repo.name, { pendingBlock: { ...pending, labelled: true } });
+    }
+    await tracker.comment(key, pending.comment);
+    ctx.state.update(key, repo.name, { pendingBlock: undefined });
+  } catch (e) {
+    log.error(`${key}: the tracker didn't accept the block, trying again at the next poll: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/** Completes the blocks of `repo` that the tracker didn't accept earlier. */
+export async function finishBlocks(ctx: Ctx, repo: RepoEntry) {
+  for (const [key, t] of Object.entries(ctx.state.all())) if (t.pendingBlock && t.repo === repo.name) await finishBlock(ctx, key, repo);
 }
 
 export const buildsHeld = (ctx: Ctx, repo: RepoEntry, now = Date.now()): boolean => now < (ctx.holds.get(repo.name)?.retryAt ?? 0);

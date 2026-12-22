@@ -74,8 +74,12 @@ export class GitHub implements CodeHost {
     return pr;
   }
 
+  /**
+   * The net change of the whole PR. Not `--patch`: that is one patch per commit, so its
+   * line numbers aren't the PR's, and it embeds every screenshot as text.
+   */
   async diff(repo: RepoEntry, pr: PrInfo): Promise<string> {
-    return this.gh(["pr", "diff", String(pr.number), "-R", slugFromGitUrl(repo.git), "--patch"]);
+    return this.gh(["pr", "diff", String(pr.number), "-R", slugFromGitUrl(repo.git)]);
   }
 
   /**

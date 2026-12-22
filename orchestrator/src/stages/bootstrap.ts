@@ -74,8 +74,9 @@ export async function bootstrapStage(ctx: Ctx, repo: RepoEntry, issue: Issue, di
   // Drop everything uncommitted and go back to the branch that gets pushed, in case the agent left it.
   await git(dir, "reset", "--hard", "--quiet");
   await git(dir, "checkout", "--quiet", branch);
+  const verified = await git(dir, "rev-parse", "HEAD");
   // Every file any commit touched, so an env file added and deleted again still counts: the push carries the history.
-  const touched = [...new Set((await git(dir, "log", "--format=", "--name-only", `${baseSha}..HEAD`)).split("\n").filter(Boolean))];
+  const touched = [...new Set((await git(dir, "log", "-z", "--format=", "--name-only", "--no-renames", `${baseSha}..HEAD`)).split("\0").filter(Boolean))];
   if (!touched.length) throw new Blocked("The bootstrap agent made no commits.");
   const bad = bootstrapViolations(touched);
   if (bad.length) throw new Blocked(`The commits touch env files: ${bad.map((f) => `\`${f}\``).join(", ")}. A human has to add those.`);
@@ -136,6 +137,7 @@ export async function bootstrapStage(ctx: Ctx, repo: RepoEntry, issue: Issue, di
     evidenceDir,
     // No human has reviewed these notes yet, so the evidence agent gets no accounts to sign in with.
     nav: withoutTestUsers(nav),
+    verified,
     reply: built.result,
     checks: [
       "## Project setup (checked by the factory)",

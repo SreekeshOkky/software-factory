@@ -11,7 +11,7 @@ import { agentStatus, checkRedGreen, toTestRun } from "../redgreen.js";
 import { loadRepoFactoryYml, protectedViolations, selectMode } from "../repo.js";
 import { readWorkspaceText } from "../safe-fs.js";
 import { killAgentProcesses } from "../exec.js";
-import { branchFor, changedFiles, freshClone, git, install, redCommits, removeDir, resetTree, runTests, startApp } from "../workspace.js";
+import { branchFor, changedFiles, freshClone, git, install, keepOnlyCommitted, redCommits, removeDir, resetTree, restoreBranch, runTests, startApp } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
 import { bootstrapStage, isBootstrap } from "./bootstrap.js";
 import { publishPr } from "./publish.js";
@@ -61,6 +61,8 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
     throw new Blocked(notOnboarded(repo));
   }
   await git(dir, "checkout", "-b", branch);
+  // Recorded now: after the agent has run, its own `origin/*` refs can't be trusted.
+  const baseSha = await git(dir, "rev-parse", "HEAD");
   const test = async () => toTestRun(await runTests(yml, dir));
 
   // The ticket's status and labels don't change until the base commit passes, so a failure leaves it in To Do.
@@ -125,25 +127,30 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
   if (status.status === "BLOCKED") throw new Blocked(`The builder stopped:\n\n${status.reason}`);
   if (!built.ok && status.status !== "DONE") throw new Blocked(`The builder run didn't finish:\n\n${built.result.slice(-2000)}`);
 
-  // 2. The factory's own checks: protected paths, then red-green.
+  // 2. The factory's own checks, on the commits that get pushed: protected paths, then red-green.
   step("checking protected paths");
-  const changed = await changedFiles(dir, repo.base_branch);
-  if (!changed.length) throw new Blocked("The builder made no commits.");
+  // Anything the agent left running could change files during the checks, or hold the app's port.
+  await killAgentProcesses("KILL");
+  await keepOnlyCommitted(dir, branch);
+  const changed = await changedFiles(dir, baseSha);
+  if (!changed.length) throw new Blocked(`The builder committed no changes on \`${branch}\`.`);
   const bad = protectedViolations(changed, yml.protected_paths);
   if (bad.length) throw new Blocked(`The change touches protected paths: ${bad.map((f) => `\`${f}\``).join(", ")}. A human has to make that change.`);
 
   const rg = await checkRedGreen({
-    redCommits: () => redCommits(dir, repo.base_branch),
+    redCommits: () => redCommits(dir, baseSha),
     head: () => git(dir, "rev-parse", "HEAD"),
     checkout: async (ref) => {
       step(`red-green check: testing at ${ref.slice(0, 8)}`);
+      // Drop what the tests changed or created at the last commit. Ignored files stay.
+      await resetTree(dir);
       await git(dir, "checkout", "--quiet", ref);
     },
     install: () => install(yml, dir),
     test,
   });
   if (!rg.ok) throw new Blocked(`Red-green check failed: ${rg.reason}`);
-  await git(dir, "checkout", "--quiet", branch);
+  await restoreBranch(dir, branch, rg.green);
   state.update(key, repo.name, { redSha: rg.red, greenSha: rg.green }, { stage: "build", outcome: "red-green verified" });
   // Tests written in the red commit and then changed later weaken the red proof. Not a block, but a human should look.
   const redFiles = (await git(dir, "show", "--name-only", "--format=", rg.red)).split("\n").filter(Boolean);
@@ -159,6 +166,7 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
     dir,
     evidenceDir,
     nav,
+    verified: rg.green,
     reply: built.result,
     checks: [
       "## Red-green (checked by the factory)",

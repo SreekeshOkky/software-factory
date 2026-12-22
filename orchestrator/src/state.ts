@@ -6,6 +6,15 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname } from "node:path";
 import { log } from "./log.js";
 
+export interface PendingBlock {
+  stage: string;
+  comment: string;
+  addLabels: string[];
+  removeLabels: string[];
+  /** The labels are set; only the comment is missing. */
+  labelled?: boolean;
+}
+
 export interface TicketState {
   repo: string;
   branch?: string;
@@ -22,6 +31,8 @@ export interface TicketState {
   /** Step within the stage, e.g. "installing dependencies". */
   step?: string;
   updatedAt?: string;
+  /** A block the tracker hasn't fully accepted yet. No stage runs for the ticket until its labels are set. */
+  pendingBlock?: PendingBlock;
   history: { at: string; stage: string; outcome: string }[];
 }
 

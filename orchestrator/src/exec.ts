@@ -104,9 +104,9 @@ function collect(child: ChildProcess, o: RunOptions, resolve: (r: RunResult) => 
   else child.stdin!.end();
 }
 
-/** Like run() but throws on a non-zero exit. */
+/** Like run() but throws on a non-zero exit. Callers parse the output, so unlike run() it is never cut short by default. */
 export async function must(cmd: string, args: string[], o: RunOptions = {}): Promise<string> {
-  const r = await run(cmd, args, o);
+  const r = await run(cmd, args, { tailChars: Infinity, ...o });
   if (r.code !== 0) throw new Error(`${cmd} ${args.join(" ")} failed (${r.code}): ${(r.stderr || r.stdout).slice(-2000)}`);
   return r.stdout.trim();
 }
