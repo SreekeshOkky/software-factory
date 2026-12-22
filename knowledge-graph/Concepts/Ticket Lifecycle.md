@@ -31,4 +31,4 @@ A stage can end in [[Blocking and Retry|factory-blocked]] instead. A broken base
 ## Edge cases
 - Any `factory-enabled` ticket in Done gets verified, even one the factory never built.
 - Moving a ticket to Done by hand while its PR is open makes [[Close Stage]] skip it, and [[Verify Stage]] then checks a base branch without the change.
-- A hard kill mid-build can strand `factory-building` on the ticket, which keeps it out of the build queue until you remove the label.
+- After a crash or hard kill mid-build, the next start [[Blocking and Retry|blocks]] the ticket, or lets it go on to review if its PR was already open.

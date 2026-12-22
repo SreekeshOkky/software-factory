@@ -14,14 +14,16 @@ source:
 
 Stage failures stop the ticket with a reason, and only a human restarts it.
 
-A stage throws `Blocked` for an expected stop. The [[Poll Loop]] also catches `UnsafePath` ([[Safe File Access]]) and unexpected errors. All of them go through `block()` in [[Stage Context]]: it records the error in the [[State Store]], comments the reason on the ticket and adds `factory-blocked`. Every [[Work Queues|queue]] skips blocked tickets, so a broken one can't burn tokens in a loop.
+A stage throws `Blocked` for an expected stop. The [[Poll Loop]] also catches `UnsafePath` ([[Safe File Access]]) and unexpected errors. All of them go through `block()` in [[Stage Context]]: it saves the block in the [[State Store]], adds `factory-blocked` and comments the reason on the ticket. Every [[Work Queues|queue]] skips blocked tickets, so a broken one can't burn tokens in a loop.
+
+If the tracker is down, the [[Poll Loop]] finishes the block at a later poll, also after a restart. No stage runs for the ticket until its labels are set.
 
 > [!note] The exception is a failed preflight
 > It isn't the ticket's fault, so the repo's builds are held and retried, and the ticket isn't blocked. See [[Preflight]].
 
 ## Reasons
 - **Spec:** no [[factory.yml Contract|factory.yml]], or no usable verdict.
-- **Build:** no `factory.yml`, the [[Ticket Builder]] gave up or made no commits, [[Protected Paths|a protected path changed]], the [[Red-Green Check]] failed, or a [[Bootstrap Stage|new project]] failed its checks.
+- **Build:** no `factory.yml`, the [[Ticket Builder]] gave up or made no commits, [[Protected Paths|a protected path changed]], the [[Red-Green Check]] failed, a [[Bootstrap Stage|new project]] failed its checks, the branch changed after the checks, or the factory was killed during the build.
 - **Review:** the review JSON couldn't be parsed, or the PR label is set but no PR exists.
 - **Close:** the PR was closed without merging, or the workflow has no transition to Done.
 - **Verify:** the repo isn't onboarded, the app didn't start, or the verifier returned no verdicts.

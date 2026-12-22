@@ -21,6 +21,9 @@ What the factory deliberately or currently does not do.
 - **With `spec_review: off`, the builder judges vagueness.** The [[Spec Stage]] catches most unclear tickets, but not a clear criterion that asks for the wrong thing.
 - **One ticket at a time.** See [[Strictly Sequential]].
 - **The preflight covers only the start of a build.** A backend that fails later can still block a ticket. See [[Preflight]].
+- **Ignored files carry over in the red-green check.** What the tests write to ignored paths at the red commit is still there at HEAD. See [[Red-Green Check]].
+- **`--once` next to the running factory.** If the long-running factory starts during a `--once` run on the same `/data`, it takes that run's stage for an interrupted one and can block the ticket. See [[Poll Loop]].
+- **Env files in the history.** A normal build checks only the net change, so an `.env` that was added and deleted again is still pushed. The [[Bootstrap Stage]] checks every commit, but not what a merge commit itself adds.
 - **Open network egress for agents.** See [[Trust Boundary]].
 
 > [!info] Seen in the code, not in the project's docs

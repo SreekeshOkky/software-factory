@@ -11,6 +11,7 @@ source:
 depends_on:
   - "[[CodeHost Interface]]"
 tested_by:
+  - "[[Build Check Tests]]"
   - "[[Regression Fix Tests]]"
 ---
 
