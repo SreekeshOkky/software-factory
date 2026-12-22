@@ -11,7 +11,9 @@
     "once": "node dist/index.js --once",
     "dev": "tsx src/index.ts",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "graph:sync": "node scripts/graph-sync.mjs",
+    "graph:check": "node scripts/graph-sync.mjs --check"
   },
   "dependencies": {
     "minimatch": "^11.0.9",

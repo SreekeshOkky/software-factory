@@ -1,0 +1,440 @@
+{
+  "nodes": [
+    {
+      "id": "99e82f2ee62fbfa3",
+      "type": "group",
+      "x": -40,
+      "y": -50,
+      "width": 1820,
+      "height": 310,
+      "label": "Orchestration",
+      "color": "4"
+    },
+    {
+      "id": "65381c61cd358dca",
+      "type": "group",
+      "x": -40,
+      "y": 350,
+      "width": 2540,
+      "height": 310,
+      "label": "Stages",
+      "color": "5"
+    },
+    {
+      "id": "9ca9a5cb60d5e18a",
+      "type": "group",
+      "x": -40,
+      "y": 750,
+      "width": 2900,
+      "height": 310,
+      "label": "Agent work",
+      "color": "6"
+    },
+    {
+      "id": "b72c9edb46f05120",
+      "type": "group",
+      "x": -40,
+      "y": 1150,
+      "width": 2180,
+      "height": 310,
+      "label": "Vendors",
+      "color": "3"
+    },
+    {
+      "id": "85d4c010ea23dbd1",
+      "type": "file",
+      "x": 0,
+      "y": 0,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Poll Loop.md"
+    },
+    {
+      "id": "5b9a2394c1817e30",
+      "type": "file",
+      "x": 360,
+      "y": 0,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Stage Context.md"
+    },
+    {
+      "id": "2d996781956f6aee",
+      "type": "file",
+      "x": 720,
+      "y": 0,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Factory Config Loader.md"
+    },
+    {
+      "id": "99d9042d1ac0d847",
+      "type": "file",
+      "x": 1080,
+      "y": 0,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/State Store.md"
+    },
+    {
+      "id": "c8ea25053d7949e8",
+      "type": "file",
+      "x": 1440,
+      "y": 0,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Logger.md"
+    },
+    {
+      "id": "799a522bb252777e",
+      "type": "file",
+      "x": 0,
+      "y": 400,
+      "width": 300,
+      "height": 220,
+      "file": "Stages/Close Stage.md"
+    },
+    {
+      "id": "5a51d7e6d5885304",
+      "type": "file",
+      "x": 360,
+      "y": 400,
+      "width": 300,
+      "height": 220,
+      "file": "Stages/Verify Stage.md"
+    },
+    {
+      "id": "0288099a2de1525b",
+      "type": "file",
+      "x": 720,
+      "y": 400,
+      "width": 300,
+      "height": 220,
+      "file": "Stages/Review Stage.md"
+    },
+    {
+      "id": "ebdfdf3cbb849267",
+      "type": "file",
+      "x": 1080,
+      "y": 400,
+      "width": 300,
+      "height": 220,
+      "file": "Stages/Build Stage.md"
+    },
+    {
+      "id": "133f57bfdc484768",
+      "type": "file",
+      "x": 0,
+      "y": 800,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Agent Runner.md"
+    },
+    {
+      "id": "06d6889d9ff9e66b",
+      "type": "file",
+      "x": 360,
+      "y": 800,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Prompts.md"
+    },
+    {
+      "id": "07fab524c28ead0f",
+      "type": "file",
+      "x": 720,
+      "y": 800,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Red-Green Check.md"
+    },
+    {
+      "id": "a71c0226769b2406",
+      "type": "file",
+      "x": 1080,
+      "y": 800,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Repo Contract Loader.md"
+    },
+    {
+      "id": "5c7e5659edc66d46",
+      "type": "file",
+      "x": 1440,
+      "y": 800,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Workspace.md"
+    },
+    {
+      "id": "02e44cc21f2b4efb",
+      "type": "file",
+      "x": 1800,
+      "y": 800,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Process Execution.md"
+    },
+    {
+      "id": "2d4d1c8bac4c327a",
+      "type": "file",
+      "x": 0,
+      "y": 1200,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Tracker Interface.md"
+    },
+    {
+      "id": "cd655d3cb506a822",
+      "type": "file",
+      "x": 360,
+      "y": 1200,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Tracker Registry.md"
+    },
+    {
+      "id": "694182929df2d241",
+      "type": "file",
+      "x": 720,
+      "y": 1200,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Jira Tracker.md"
+    },
+    {
+      "id": "1defbba30a2845e7",
+      "type": "file",
+      "x": 1080,
+      "y": 1200,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/CodeHost Interface.md"
+    },
+    {
+      "id": "40304bca879c5b24",
+      "type": "file",
+      "x": 1440,
+      "y": 1200,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Code Host Registry.md"
+    },
+    {
+      "id": "cc3618642afd5deb",
+      "type": "file",
+      "x": 1800,
+      "y": 1200,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/GitHub Host.md"
+    },
+    {
+      "id": "9718da67a462cd91",
+      "type": "file",
+      "x": 1440,
+      "y": 400,
+      "width": 300,
+      "height": 220,
+      "file": "Stages/Spec Stage.md"
+    },
+    {
+      "id": "e42db94506eab98b",
+      "type": "file",
+      "x": 1800,
+      "y": 400,
+      "width": 300,
+      "height": 220,
+      "file": "Stages/Bootstrap Stage.md"
+    },
+    {
+      "id": "86c44500adf17c50",
+      "type": "file",
+      "x": 2160,
+      "y": 400,
+      "width": 300,
+      "height": 220,
+      "file": "Stages/Publish PR.md"
+    },
+    {
+      "id": "e608ede9a6ca7d23",
+      "type": "file",
+      "x": 2160,
+      "y": 800,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Preflight.md"
+    },
+    {
+      "id": "6c3611352980214f",
+      "type": "file",
+      "x": 2520,
+      "y": 800,
+      "width": 300,
+      "height": 220,
+      "file": "Modules/Safe File Access.md"
+    }
+  ],
+  "edges": [
+    {
+      "id": "f8184a445f893ccc",
+      "fromNode": "85d4c010ea23dbd1",
+      "fromSide": "bottom",
+      "toNode": "799a522bb252777e",
+      "toSide": "top"
+    },
+    {
+      "id": "35f83db8f29c7e7e",
+      "fromNode": "85d4c010ea23dbd1",
+      "fromSide": "bottom",
+      "toNode": "5a51d7e6d5885304",
+      "toSide": "top"
+    },
+    {
+      "id": "021e282b9eee99d8",
+      "fromNode": "85d4c010ea23dbd1",
+      "fromSide": "bottom",
+      "toNode": "0288099a2de1525b",
+      "toSide": "top"
+    },
+    {
+      "id": "c2f71e4e9fc1ba92",
+      "fromNode": "85d4c010ea23dbd1",
+      "fromSide": "bottom",
+      "toNode": "ebdfdf3cbb849267",
+      "toSide": "top"
+    },
+    {
+      "id": "60269af299bebf25",
+      "fromNode": "5a51d7e6d5885304",
+      "fromSide": "bottom",
+      "toNode": "133f57bfdc484768",
+      "toSide": "top"
+    },
+    {
+      "id": "526028089fafcd90",
+      "fromNode": "0288099a2de1525b",
+      "fromSide": "bottom",
+      "toNode": "133f57bfdc484768",
+      "toSide": "top"
+    },
+    {
+      "id": "935b4b778b189e12",
+      "fromNode": "ebdfdf3cbb849267",
+      "fromSide": "bottom",
+      "toNode": "133f57bfdc484768",
+      "toSide": "top"
+    },
+    {
+      "id": "dd6c1b562d0e317d",
+      "fromNode": "ebdfdf3cbb849267",
+      "fromSide": "bottom",
+      "toNode": "07fab524c28ead0f",
+      "toSide": "top",
+      "label": "checks the claim"
+    },
+    {
+      "id": "98407224f3809181",
+      "fromNode": "ebdfdf3cbb849267",
+      "fromSide": "bottom",
+      "toNode": "5c7e5659edc66d46",
+      "toSide": "top"
+    },
+    {
+      "id": "988dfdc42f47a55b",
+      "fromNode": "5a51d7e6d5885304",
+      "fromSide": "bottom",
+      "toNode": "5c7e5659edc66d46",
+      "toSide": "top"
+    },
+    {
+      "id": "1c0bc953da52d31e",
+      "fromNode": "5c7e5659edc66d46",
+      "fromSide": "right",
+      "toNode": "02e44cc21f2b4efb",
+      "toSide": "left",
+      "label": "as agent user"
+    },
+    {
+      "id": "8c1128497c51b95e",
+      "fromNode": "cd655d3cb506a822",
+      "fromSide": "left",
+      "toNode": "2d4d1c8bac4c327a",
+      "toSide": "right"
+    },
+    {
+      "id": "ef5de5df135e0f16",
+      "fromNode": "694182929df2d241",
+      "fromSide": "bottom",
+      "toNode": "2d4d1c8bac4c327a",
+      "toSide": "bottom",
+      "label": "implements"
+    },
+    {
+      "id": "c85dc6c7dff440ca",
+      "fromNode": "cd655d3cb506a822",
+      "fromSide": "right",
+      "toNode": "694182929df2d241",
+      "toSide": "left",
+      "label": "registers"
+    },
+    {
+      "id": "57e29dba43483158",
+      "fromNode": "40304bca879c5b24",
+      "fromSide": "left",
+      "toNode": "1defbba30a2845e7",
+      "toSide": "right"
+    },
+    {
+      "id": "9fd1a529803ea143",
+      "fromNode": "cc3618642afd5deb",
+      "fromSide": "bottom",
+      "toNode": "1defbba30a2845e7",
+      "toSide": "bottom",
+      "label": "implements"
+    },
+    {
+      "id": "ad95bb9a5f6a1456",
+      "fromNode": "40304bca879c5b24",
+      "fromSide": "right",
+      "toNode": "cc3618642afd5deb",
+      "toSide": "left",
+      "label": "registers"
+    },
+    {
+      "id": "07b8f715d1c95fa8",
+      "fromNode": "85d4c010ea23dbd1",
+      "fromSide": "bottom",
+      "toNode": "9718da67a462cd91",
+      "toSide": "top"
+    },
+    {
+      "id": "5bfd99649cda5814",
+      "fromNode": "9718da67a462cd91",
+      "fromSide": "bottom",
+      "toNode": "133f57bfdc484768",
+      "toSide": "top"
+    },
+    {
+      "id": "7267f9886056d854",
+      "fromNode": "e42db94506eab98b",
+      "fromSide": "right",
+      "toNode": "86c44500adf17c50",
+      "toSide": "left"
+    },
+    {
+      "id": "b6771b1ff045fb4f",
+      "fromNode": "e42db94506eab98b",
+      "fromSide": "bottom",
+      "toNode": "e608ede9a6ca7d23",
+      "toSide": "top"
+    },
+    {
+      "id": "9c60188388920d8b",
+      "fromNode": "86c44500adf17c50",
+      "fromSide": "bottom",
+      "toNode": "6c3611352980214f",
+      "toSide": "top"
+    }
+  ]
+}
