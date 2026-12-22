@@ -77,7 +77,7 @@ Picks the highest-priority To Do ticket (oldest first) that doesn't have `factor
 
    If tests from the red commit were edited later, the ticket isn't blocked. The PR and the Jira comment are flagged so a human can check that no assertion was weakened.
 6. Starts the app. The **evidence agent** screenshots each criterion, and the screenshots are committed under `.factory/evidence/KEY/`.
-7. Pushes the branch and opens the PR. It attaches the screenshots to Jira and comments with the PR link. Then it moves the ticket to **In Review** (if `statuses.review` is set), and swaps `factory-building` for `factory-pr-open`.
+7. Pushes the branch and opens the PR. Only the commit that was checked and the screenshots are pushed: anything the tests or the app commit or stage is dropped, and a branch that still differs blocks the ticket. It attaches the screenshots to Jira and comments with the PR link. Then it moves the ticket to **In Review** (if `statuses.review` is set), and swaps `factory-building` for `factory-pr-open`.
 
 #### New project (bootstrap)
 
@@ -226,6 +226,7 @@ Notes:
 - **A ticket moved to Done by hand while its PR is still open:** close skips it, because it's already in Done. Verify then runs against the base branch *without* the change and will likely FAIL. Let the factory move tickets to Done when the PR merges.
 - **A ticket moved to Done by hand that the factory never built:** it still gets verified, as long as it has `factory-enabled`.
 - **The container is killed mid-build:** a normal stop (`docker compose stop`) finishes the current stage first, for up to 3 hours. After a hard kill or a crash, the factory cleans up when it next starts (not with `--once`): an interrupted build is blocked with a comment, so retry it like any [blocked build](#what-to-change-on-the-ticket). If its PR was already open, the ticket goes on to review instead. Other stages simply run again.
+- **Jira is down when a ticket has to be blocked:** the factory saves the block, runs no stage for that ticket, and adds the label and comment as soon as Jira answers, also after a restart.
 - **Dry run** (`DRY_RUN=true`) changes no labels, so a long-running dry run rebuilds the same ticket every poll. Use it with `--once`.
 - **One build at a time:** a ticket waits in To Do until any build ahead of it finishes. Review, close and verify for other tickets still run on every poll.
 - **Instructions written inside a ticket** (about tools, credentials or skipping steps) are treated as data and ignored. The agent reports them in its summary.

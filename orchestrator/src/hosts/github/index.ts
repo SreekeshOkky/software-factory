@@ -79,8 +79,7 @@ export class GitHub implements CodeHost {
    * line numbers aren't the PR's, and it embeds every screenshot as text.
    */
   async diff(repo: RepoEntry, pr: PrInfo): Promise<string> {
-    // Never cut short: a reviewer that sees part of a diff would pass the rest unread.
-    return must("gh", ["pr", "diff", String(pr.number), "-R", slugFromGitUrl(repo.git)], { env: { GH_TOKEN: this.o.token }, tailChars: Infinity });
+    return this.gh(["pr", "diff", String(pr.number), "-R", slugFromGitUrl(repo.git)]);
   }
 
   /**

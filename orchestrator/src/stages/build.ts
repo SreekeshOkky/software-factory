@@ -11,7 +11,7 @@ import { agentStatus, checkRedGreen, toTestRun } from "../redgreen.js";
 import { loadRepoFactoryYml, protectedViolations, selectMode } from "../repo.js";
 import { readWorkspaceText } from "../safe-fs.js";
 import { killAgentProcesses } from "../exec.js";
-import { branchFor, changedFiles, freshClone, git, install, keepOnlyCommitted, redCommits, removeDir, resetTree, runTests, startApp } from "../workspace.js";
+import { branchFor, changedFiles, freshClone, git, install, keepOnlyCommitted, redCommits, removeDir, resetTree, restoreBranch, runTests, startApp } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
 import { bootstrapStage, isBootstrap } from "./bootstrap.js";
 import { publishPr } from "./publish.js";
@@ -142,7 +142,7 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
     head: () => git(dir, "rev-parse", "HEAD"),
     checkout: async (ref) => {
       step(`red-green check: testing at ${ref.slice(0, 8)}`);
-      // What the tests wrote at one commit must not count at the other.
+      // Drop what the tests changed or created at the last commit. Ignored files stay.
       await resetTree(dir);
       await git(dir, "checkout", "--quiet", ref);
     },
@@ -150,7 +150,7 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
     test,
   });
   if (!rg.ok) throw new Blocked(`Red-green check failed: ${rg.reason}`);
-  await git(dir, "checkout", "--quiet", branch);
+  await restoreBranch(dir, branch, rg.green);
   state.update(key, repo.name, { redSha: rg.red, greenSha: rg.green }, { stage: "build", outcome: "red-green verified" });
   // Tests written in the red commit and then changed later weaken the red proof. Not a block, but a human should look.
   const redFiles = (await git(dir, "show", "--name-only", "--format=", rg.red)).split("\n").filter(Boolean);
@@ -166,6 +166,7 @@ export async function buildStage(ctx: Ctx, repo: RepoEntry, queued: Issue): Prom
     dir,
     evidenceDir,
     nav,
+    verified: rg.green,
     reply: built.result,
     checks: [
       "## Red-green (checked by the factory)",

@@ -8,9 +8,10 @@
 // To push, the factory fetches the branch into its own fresh repo and pushes
 // from there, never from the agent's repo.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentUser, killAgentProcesses, must, run, sh, spawnArgs, type RunResult } from "./exec.js";
+import { killAgentProcesses, must, run, sh, spawnArgs, type RunOptions, type RunResult } from "./exec.js";
 import { log } from "./log.js";
 import type { GitRemote } from "./hosts/index.js";
 import type { RepoFactoryYml } from "./repo.js";
@@ -23,9 +24,13 @@ export async function removeDir(dir: string): Promise<void> {
   try {
     rmSync(dir, { recursive: true, force: true });
   } catch {
-    /* agent-owned files the factory can't delete */
+    /* agent-owned files the factory can't delete, or read-only directories */
   }
-  if (existsSync(dir) && agentUser()) await run("rm", ["-rf", dir], { asAgent: true });
+  if (existsSync(dir)) {
+    // Not even its owner can empty a read-only directory (a Go module cache has them).
+    await run("chmod", ["-R", "u+rwX", dir], { asAgent: true });
+    await run("rm", ["-rf", dir], { asAgent: true });
+  }
   if (existsSync(dir)) throw new Error(`could not remove ${dir}`);
 }
 
@@ -54,21 +59,42 @@ export const git = (dir: string, ...args: string[]) => must("git", args, { cwd: 
  * Pushes `branch` from an agent workspace without running git in it as the
  * factory: fetch into a fresh factory-owned repo, push from there. Only
  * `factory/*` branches are ever pushed, so a force push is safe.
+ *
+ * Repo code ran in the workspace after the factory's checks (the tests, the app), and could
+ * have moved the branch. So the branch must be at `verified`, the commit that was checked, or
+ * at one commit on top of it that changes only files under `evidenceDir`.
  */
-export async function pushBranch(agentDir: string, remote: GitRemote, branch: string): Promise<void> {
+export async function pushBranch(agentDir: string, remote: GitRemote, branch: string, verified: string, evidenceDir?: string): Promise<void> {
   if (!branch.startsWith("factory/")) throw new Error(`refusing to push non-factory branch ${branch}`);
-  const tmp = `${agentDir}.push`;
   const bundle = `${agentDir}.bundle`;
-  await removeDir(tmp);
   await removeDir(bundle);
+  // Private to the factory: the agent could swap a repo under /work between the check and the push.
+  const tmp = mkdtempSync(join(tmpdir(), "factory-push-"));
+  try {
+    await pushVerified(tmp, bundle, agentDir, remote, branch, verified, evidenceDir);
+  } finally {
+    await removeDir(tmp);
+    await removeDir(bundle);
+  }
+}
+
+async function pushVerified(tmp: string, bundle: string, agentDir: string, remote: GitRemote, branch: string, verified: string, evidenceDir?: string) {
   // The agent exports the branch as a bundle: a plain file, so the factory never
   // opens the agent's repository (its hooks and config stay untouched).
   await git(agentDir, "bundle", "create", "--quiet", bundle, `refs/heads/${branch}`);
   await must("git", ["init", "--quiet", tmp]);
   await must("git", ["-C", tmp, "fetch", "--quiet", "--no-tags", bundle, `+refs/heads/${branch}:refs/heads/${branch}`]);
-  await must("git", ["-C", tmp, "push", "--quiet", "--force", remote.url, `refs/heads/${branch}:refs/heads/${branch}`], { env: remote.env });
-  await removeDir(tmp);
-  await removeDir(bundle);
+  const tip = await must("git", ["-C", tmp, "rev-parse", `refs/heads/${branch}`]);
+  if (tip !== verified) {
+    const parents = (await must("git", ["-C", tmp, "rev-list", "--parents", "-n", "1", tip])).split(" ").slice(1);
+    const onTop = evidenceDir !== undefined && parents.length === 1 && parents[0] === verified;
+    const other = onTop ? (await changedBetween(["-C", tmp], verified, tip)).filter((f) => !f.startsWith(`${evidenceDir}/`)) : [];
+    if (!onTop || other.length) {
+      const why = other.length ? `it also changes ${other.slice(0, 10).map((f) => `\`${f}\``).join(", ")}` : `it is at ${tip.slice(0, 8)}`;
+      throw new Error(`refusing to push \`${branch}\`: it changed after the factory checked ${verified.slice(0, 8)} (${why}). Something the repo's own commands run may have committed or staged files.`);
+    }
+  }
+  await must("git", ["-C", tmp, "push", "--quiet", "--force", remote.url, `${tip}:refs/heads/${branch}`], { env: remote.env });
 }
 
 function mustFinish(what: string, r: RunResult): void {
@@ -110,6 +136,12 @@ export async function keepOnlyCommitted(dir: string, branch: string): Promise<vo
   await must("mv", [clean, dir], { asAgent: true });
 }
 
+/** Puts `branch` back at `sha`, a commit the factory checked, dropping whatever repo code did to the branch or tree since. */
+export async function restoreBranch(dir: string, branch: string, sha: string): Promise<void> {
+  await resetTree(dir);
+  await git(dir, "checkout", "--quiet", "-B", branch, sha);
+}
+
 /** Commits after `baseSha` that carry the `Factory-Phase: red` trailer, oldest first. */
 export async function redCommits(dir: string, baseSha: string): Promise<string[]> {
   const out = await git(dir, "log", "--format=%H", "--reverse", "--grep=^Factory-Phase: red$", `${baseSha}..HEAD`);
@@ -121,8 +153,10 @@ export async function redCommits(dir: string, baseSha: string): Promise<string[]
  * agent ran: it can move `origin/*`. A rename lists both names, and names come unquoted,
  * so neither hides a protected path.
  */
-export async function changedFiles(dir: string, baseSha: string): Promise<string[]> {
-  const out = await git(dir, "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=none", baseSha, "HEAD");
+export const changedFiles = (dir: string, baseSha: string): Promise<string[]> => changedBetween([], baseSha, "HEAD", { cwd: dir, asAgent: true });
+
+async function changedBetween(gitArgs: string[], from: string, to: string, o: RunOptions = {}): Promise<string[]> {
+  const out = await must("git", [...gitArgs, "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=none", from, to], o);
   return out.split("\0").filter(Boolean);
 }
 

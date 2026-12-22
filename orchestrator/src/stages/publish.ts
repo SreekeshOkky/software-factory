@@ -10,13 +10,15 @@ import { evidencePrompt } from "../prompts.js";
 import { section } from "../redgreen.js";
 import type { RepoFactoryYml } from "../repo.js";
 import { skippedNote, snapshotPngs, writeWorkspaceFile } from "../safe-fs.js";
-import { branchFor, git, pushBranch, startApp } from "../workspace.js";
+import { branchFor, git, pushBranch, restoreBranch, startApp } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, type Ctx } from "./context.js";
 
 export interface Publish {
   yml: RepoFactoryYml;
   dir: string;
   evidenceDir: string;
+  /** The commit the factory's checks passed on. Only it and the screenshots are pushed. */
+  verified: string;
   /** Navigation notes for the evidence agent. */
   nav: string;
   /** The building agent's final reply, with its Summary and Acceptance criteria. */
@@ -75,6 +77,8 @@ export async function publishPr(ctx: Ctx, repo: RepoEntry, issue: Issue, p: Publ
   const refused = [skippedNote(skipped), captureNote].filter(Boolean).join("\n\n");
   if (skipped.length) log.warn(`${key}: ${skippedNote(skipped)}`);
   const evidenceRel = `.factory/evidence/${key}`;
+  // The tests and the app ran in this tree: anything they staged would join the screenshots' commit.
+  await restoreBranch(dir, branch, p.verified);
   if (pngs.length) {
     for (const f of pngs) writeWorkspaceFile(dir, join(evidenceRel, basename(f)), readFileSync(f));
     await git(dir, "add", evidenceRel);
@@ -84,7 +88,7 @@ export async function publishPr(ctx: Ctx, repo: RepoEntry, issue: Issue, p: Publ
 
   // Push and open the PR.
   step("pushing and opening the PR");
-  if (!env.dryRun) await pushBranch(dir, host.remote(repo), branch);
+  if (!env.dryRun) await pushBranch(dir, host.remote(repo), branch, p.verified, evidenceRel);
   const names = pngs.map((f) => basename(f));
   const imgs = names.map((n) => `![${n}](${host.fileUrl(repo, branch, `${evidenceRel}/${n}`)})`).join("\n");
   const body = [
@@ -130,9 +134,9 @@ export async function publishPr(ctx: Ctx, repo: RepoEntry, issue: Issue, p: Publ
     );
   } catch (e) {
     // The PR exists, so keep it reviewable and say where it is. A rebuild would force-push over it.
-    await tracker.updateLabels(key, [LABELS.prOpen], [LABELS.building]).catch((err) => log.error("failed to mark the PR open", err));
     throw new Blocked(
       `The PR was opened, [${pr.url}](${pr.url}), but updating this ticket afterwards failed: ${e instanceof Error ? e.message : String(e)}\n\n**Don't rebuild this ticket.** The PR is reviewed and merged as usual: remove \`${LABELS.blocked}\` to let the factory carry on.`,
+      [LABELS.prOpen],
     );
   }
   await tracker.updateLabels(key, [LABELS.prOpen], [LABELS.building]);

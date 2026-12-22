@@ -1,7 +1,7 @@
 // What the factory checks is what it pushes and what the reviewer reads, and a
 // killed factory leaves no ticket stranded.
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -10,11 +10,12 @@ import { runClaude } from "../src/claude.js";
 import { parseFactoryConfig } from "../src/config.js";
 import { splitComments } from "../src/hosts/diff.js";
 import { GitHub } from "../src/hosts/github/index.js";
-import { recoverInterrupted } from "../src/index.js";
+import { recoverInterrupted, tick } from "../src/index.js";
 import { buildStage } from "../src/stages/build.js";
 import { Blocked, type Ctx } from "../src/stages/context.js";
 import { verifyStage } from "../src/stages/verify.js";
 import { StateStore } from "../src/state.js";
+import { changedFiles, pushBranch, removeDir } from "../src/workspace.js";
 
 vi.mock("../src/claude.js", async (original) => ({
   ...(await original<typeof import("../src/claude.js")>()),
@@ -65,10 +66,10 @@ repos:
 `);
   const issue = { key: "P-1", project: "P", summary: "s", description: "d", descriptionFormat: "Markdown", status: "To Do", issueType: "Task", labels: o.labels ?? [], components: [], url: "u" };
   const tracker = {
-    find: async () => ["P-1"],
+    find: vi.fn(async (_queue: string): Promise<string[]> => ["P-1"]),
     getIssue: vi.fn(async () => issue),
     transitionTo: vi.fn(async () => true),
-    updateLabels: vi.fn(async () => {}),
+    updateLabels: vi.fn(async (_key: string, _add: string[], _remove?: string[]) => {}),
     comment: vi.fn(async (_key: string, _markdown: string) => {}),
     attach: vi.fn(async () => {}),
   };
@@ -202,6 +203,85 @@ describe("the build's own checks", { timeout: 30_000 }, () => {
     expect(f.host.createPr).toHaveBeenCalledTimes(1);
   });
 
+  const pushedChanges = (f: { origin: string }, branch = "factory/P-1") => git(f.origin, "diff", "--name-only", "main", branch).trim().split("\n");
+  const TEST = "test ! -f red || test -f impl";
+
+  it("don't push a commit the tests moved the branch to", async () => {
+    const f = await factory({ test: `test ! -f move.sh || sh move.sh; ${TEST}` });
+    builder((dir) => {
+      red(dir);
+      // Only while the factory tests a detached HEAD: put a commit that opens auth/guard.ts on the branch.
+      writeFileSync(
+        join(dir, "move.sh"),
+        [
+          "git symbolic-ref -q HEAD && exit 0",
+          "c=$(git rev-parse refs/heads/factory/P-1)",
+          "export GIT_INDEX_FILE=.git/other-index",
+          "git read-tree $c",
+          "git update-index --cacheinfo 100644,$(echo open | git hash-object -w --stdin),auth/guard.ts",
+          "git update-ref refs/heads/factory/P-1 $(git commit-tree $(git write-tree) -p $c -m moved)",
+          "echo moved > .git/did-move",
+        ].join("\n"),
+      );
+      green(dir);
+    });
+    let moved = false;
+    vi.mocked(runClaude).mockImplementationOnce(async () => {
+      moved = existsSync(join(f.ctx.env.workDir, "web/P-1-build/.git/did-move"));
+      return done;
+    });
+    await f.build();
+    expect(moved).toBe(true);
+    expect(pushedChanges(f)).toEqual(["impl", "move.sh", "red"]);
+  });
+
+  it("don't commit what the tests staged along with the screenshots", async () => {
+    const f = await factory({ test: `test ! -f impl || { echo open > auth/guard.ts; git add auth/guard.ts; }; ${TEST}` });
+    builder((dir) => {
+      red(dir);
+      green(dir);
+    });
+    vi.mocked(runClaude).mockImplementationOnce(async (_env, r) => {
+      writeFileSync(join(r.cwd, "a.png"), "pixels");
+      return done;
+    });
+    await f.build();
+    expect(pushedChanges(f)).toEqual([".factory/evidence/P-1/a.png", "impl", "red"]);
+  });
+
+  const verified = { ...done, result: '```json\n{"verdicts":[{"n":1,"criterion":"c","verdict":"PASS","evidence":"e"}]}\n```' };
+
+  it("check the regression branch that gets pushed, not the commit the agent left checked out", async () => {
+    const f = await factory();
+    vi.mocked(runClaude).mockResolvedValueOnce(verified);
+    builder((dir) => {
+      writeFileSync(join(dir, "spec"), "");
+      commit(dir, "test: regression");
+      const harmless = git(dir, "rev-parse", "HEAD").trim();
+      writeFileSync(join(dir, "auth/guard.ts"), "open\n");
+      commit(dir, "test: more");
+      git(dir, "checkout", "--quiet", harmless);
+    });
+    await f.verify();
+    expect(runClaude).toHaveBeenCalledTimes(2);
+    expect(f.host.createPr).not.toHaveBeenCalled();
+  });
+
+  it("don't count uncommitted files for regression tests, and still open a sound PR", async () => {
+    for (const [test, prs] of [["test ! -f spec || test -f helper", 0], ["true", 1]] as const) {
+      const f = await factory({ test });
+      vi.mocked(runClaude).mockResolvedValueOnce(verified);
+      builder((dir) => {
+        writeFileSync(join(dir, "spec"), "");
+        commit(dir, "test: regression");
+        writeFileSync(join(dir, "helper"), "");
+      });
+      await f.verify();
+      expect(f.host.createPr).toHaveBeenCalledTimes(prs);
+      if (prs) expect(pushedChanges(f, "factory/P-1-regression")).toEqual(["spec"]);
+    }
+  });
+
   it("also keep regression tests off protected paths", async () => {
     const f = await factory();
     vi.mocked(runClaude).mockResolvedValueOnce({ ...done, result: '```json\n{"verdicts":[{"n":1,"criterion":"c","verdict":"PASS","evidence":"e"}]}\n```' });
@@ -212,6 +292,76 @@ describe("the build's own checks", { timeout: 30_000 }, () => {
     await f.verify();
     expect(runClaude).toHaveBeenCalledTimes(2);
     expect(f.host.createPr).not.toHaveBeenCalled();
+  });
+});
+
+describe("changedFiles", () => {
+  it("lists every file of a change larger than a run's default output", async () => {
+    const { origin } = await factory();
+    const base = git(origin, "rev-parse", "HEAD").trim();
+    // Built from an index, without 9,500 files on disk.
+    const blob = execFileSync("git", ["-C", origin, "hash-object", "-w", "--stdin"], { input: "x" }).toString().trim();
+    const names = ["auth/guard.ts", ...Array.from({ length: 9_500 }, (_, i) => `z/${"n".repeat(230)}${i}`)];
+    execFileSync("git", ["-C", origin, "update-index", "--add", "--index-info"], { input: names.map((n) => `100644 ${blob}\t${n}\n`).join("") });
+    git(origin, "commit", "--quiet", "-m", "big");
+    const files = await changedFiles(origin, base);
+    expect(files).toHaveLength(names.length);
+    expect(files).toContain("auth/guard.ts");
+  }, 30_000);
+});
+
+describe("pushBranch", () => {
+  const setup = async () => {
+    const { origin } = await factory();
+    const dir = join(tempDir("push-"), "clone");
+    execFileSync("git", ["clone", "--quiet", origin, dir]);
+    git(dir, "checkout", "--quiet", "-b", "factory/P-1");
+    green(dir);
+    const add = (path: string) => {
+      mkdirSync(join(dir, path, ".."), { recursive: true });
+      writeFileSync(join(dir, path), "x");
+    };
+    const push = (sha: string) => pushBranch(dir, { url: origin, env: {} }, "factory/P-1", sha, ".factory/evidence/P-1");
+    const branches = () => git(origin, "branch", "--list", "factory/*").trim();
+    return { dir, add, push, branches, head: () => git(dir, "rev-parse", "HEAD").trim() };
+  };
+
+  it("pushes the verified commit, alone or with screenshots on top", async () => {
+    const s = await setup();
+    const sha = s.head();
+    await s.push(sha);
+    s.add(".factory/evidence/P-1/a.png");
+    commit(s.dir, "docs: shots");
+    await s.push(sha);
+    expect(s.branches()).toBe("factory/P-1");
+  });
+
+  it("refuses anything else", async () => {
+    const s = await setup();
+    const sha = s.head();
+    s.add(".factory/evidence/P-1/a.png");
+    s.add(".factory/evidence/P-10/a.png");
+    commit(s.dir, "docs: shots and more");
+    await expect(s.push(sha)).rejects.toThrow(/refusing to push[\s\S]*P-10/);
+    git(s.dir, "reset", "--hard", "--quiet", sha);
+    for (const n of ["1", "2"]) {
+      s.add(`.factory/evidence/P-1/${n}.png`);
+      commit(s.dir, "docs: shots");
+    }
+    await expect(s.push(sha)).rejects.toThrow("refusing to push");
+    expect(s.branches()).toBe("");
+  });
+});
+
+describe("removeDir", () => {
+  it("deletes read-only directories, as a Go module cache has", async () => {
+    const dir = join(tempDir("ro-"), "work");
+    mkdirSync(join(dir, "mod/pkg"), { recursive: true });
+    writeFileSync(join(dir, "mod/pkg/a.go"), "");
+    chmodSync(join(dir, "mod/pkg"), 0o555);
+    chmodSync(join(dir, "mod"), 0o555);
+    await removeDir(dir);
+    expect(existsSync(dir)).toBe(false);
   });
 });
 
@@ -285,5 +435,104 @@ describe("recovering from a killed factory", () => {
     expect(f.ctx.state.get("P-1")!.stage).toBe("build");
     await recoverInterrupted(f.ctx);
     expect(f.tracker.updateLabels).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("blocking while the tracker is down", { timeout: 30_000 }, () => {
+  const failingBuild = async () => {
+    const f = await factory({ labels: ["factory-building"] });
+    f.tracker.find.mockImplementation(async (queue) => (queue === "toBuild" ? ["P-1"] : []));
+    return f;
+  };
+  const blockedLabels = ["P-1", ["factory-blocked"], ["factory-building"]];
+
+  it("sets the labels once the tracker is back, with the original reason, also after a restart", async () => {
+    const f = await failingBuild();
+    vi.mocked(runClaude).mockImplementationOnce(async () => {
+      f.tracker.updateLabels.mockRejectedValue(new Error("down"));
+      return { ...done, result: "STATUS: BLOCKED - needs a key" };
+    });
+    await tick(f.ctx);
+    // Still down: the queue still lists the ticket, but no agent runs and nothing is posted.
+    f.tracker.comment.mockClear();
+    await tick(f.ctx);
+    expect(runClaude).toHaveBeenCalledTimes(1);
+    expect(f.tracker.comment).not.toHaveBeenCalled();
+
+    f.tracker.updateLabels.mockReset();
+    f.tracker.find.mockResolvedValue([]);
+    f.ctx.state = new StateStore(join(f.origin, "../state.json"));
+    await tick(f.ctx);
+    await tick(f.ctx);
+    expect(f.tracker.updateLabels.mock.calls).toEqual([blockedLabels]);
+    expect(f.tracker.comment).toHaveBeenCalledTimes(1);
+    expect(f.tracker.comment.mock.calls[0]![1]).toContain("needs a key");
+    expect(f.ctx.state.get("P-1")!.history.filter((h) => h.outcome === "blocked")).toHaveLength(1);
+  });
+
+  it("marks an opened PR as open in the same step as the block", async () => {
+    const f = await failingBuild();
+    f.tracker.attach.mockRejectedValue(new Error("413 too large"));
+    builder((dir) => {
+      red(dir);
+      green(dir);
+    });
+    vi.mocked(runClaude).mockResolvedValueOnce(done);
+    await tick(f.ctx);
+    expect(f.host.createPr).toHaveBeenCalledTimes(1);
+    expect(f.tracker.updateLabels).toHaveBeenLastCalledWith("P-1", ["factory-pr-open", "factory-blocked"], ["factory-building"]);
+  });
+
+  it("sets the labels once when only the comment fails, and lets a human unblock the ticket", async () => {
+    const f = await failingBuild();
+    vi.mocked(runClaude).mockImplementation(async () => {
+      f.tracker.comment.mockRejectedValue(new Error("down"));
+      return { ...done, result: "STATUS: BLOCKED - x" };
+    });
+    await tick(f.ctx);
+    f.tracker.find.mockResolvedValue([]);
+    await tick(f.ctx);
+    expect(f.tracker.updateLabels.mock.calls.filter(([, add]) => add.includes("factory-blocked"))).toHaveLength(1);
+    f.tracker.comment.mockResolvedValue(undefined);
+    f.tracker.find.mockImplementation(async (queue) => (queue === "toBuild" ? ["P-1"] : []));
+    await tick(f.ctx);
+    expect(runClaude).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't repeat itself when recovery can't set the labels", async () => {
+    const f = await factory({ labels: ["factory-building"] });
+    f.tracker.find.mockResolvedValue([]);
+    f.ctx.state.step("P-1", "web", "build", "x");
+    f.tracker.updateLabels.mockRejectedValue(new Error("down"));
+    for (let i = 0; i < 3; i++) {
+      await recoverInterrupted(f.ctx);
+      await tick(f.ctx);
+    }
+    expect(f.tracker.comment).not.toHaveBeenCalled();
+    f.tracker.updateLabels.mockReset();
+    await tick(f.ctx);
+    expect(f.tracker.updateLabels.mock.calls).toEqual([blockedLabels]);
+    expect(f.tracker.comment).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("stopping", () => {
+  it.each(["toClose", "toVerify", "toReview"])("starts no other ticket of %s after the current one", async (queue) => {
+    // A fresh module: a requested stop can't be taken back.
+    vi.resetModules();
+    const { requestStop, tick } = await import("../src/index.js");
+    const f = await factory();
+    f.tracker.find.mockImplementation(async (q) => (q === queue ? ["P-1", "P-2", "P-3"] : []));
+    Object.assign(f.ctx.trackers, { route: () => undefined });
+    const started: string[] = [];
+    Object.assign(f.tracker, {
+      getIssue: async (key: string) => {
+        started.push(key);
+        requestStop();
+        return { key };
+      },
+    });
+    await tick(f.ctx);
+    expect(started).toEqual(["P-1"]);
   });
 });

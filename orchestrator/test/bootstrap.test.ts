@@ -375,8 +375,11 @@ describe("what a bootstrap build tells people", SLOW, () => {
     const t = setup();
     agents(project);
     t.tracker.attach.mockRejectedValue(new Error("413 too large"));
-    await expect(bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence)).rejects.toThrow(/https:\/\/x\/pr\/7.*413 too large[\s\S]*Don't rebuild/);
-    expect(t.tracker.updateLabels).toHaveBeenLastCalledWith("P-1", [LABELS.prOpen], [LABELS.building]);
+    const failure = await bootstrapStage(t.ctx, repo, issue(), t.dir, t.evidence).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(Blocked);
+    expect((failure as Blocked).message).toMatch(/https:\/\/x\/pr\/7.*413 too large[\s\S]*Don't rebuild/);
+    // Set together with `factory-blocked`: see build-checks.test.ts for the whole block.
+    expect((failure as Blocked).addLabels).toEqual([LABELS.prOpen]);
   });
 });
 

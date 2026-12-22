@@ -11,7 +11,7 @@ import { UnsafePath } from "./safe-fs.js";
 import { StateStore } from "./state.js";
 import { buildStage } from "./stages/build.js";
 import { closeStage } from "./stages/close.js";
-import { Blocked, block, buildsHeld, holdBuilds, trackerFor, type Ctx } from "./stages/context.js";
+import { Blocked, block, buildsHeld, finishBlocks, holdBuilds, trackerFor, type Ctx } from "./stages/context.js";
 import { reviewStage } from "./stages/review.js";
 import { specStage } from "./stages/spec.js";
 import { verifyStage } from "./stages/verify.js";
@@ -30,9 +30,17 @@ type Stage = (ctx: Ctx, repo: RepoEntry, issue: Issue) => Promise<void>;
 
 let stopping = false;
 
+/** Lets the running stage finish and starts no other. */
+export function requestStop(): void {
+  stopping = true;
+}
+
 const QUIET_STAGES = new Set(["close", "spec"]);
 
 async function runStage(ctx: Ctx, name: string, stage: Stage, repo: RepoEntry, key: string, cleanup: string[] = []) {
+  // Blocked, but the tracker hasn't heard yet, so its queues still list the ticket.
+  const pending = ctx.state.get(key)?.pendingBlock;
+  if (pending && !pending.labelled) return;
   const tracker = trackerFor(ctx, repo);
   const issue = await tracker.getIssue(key);
   if (ctx.trackers.route(tracker, issue)?.name !== repo.name) return;
@@ -56,7 +64,7 @@ async function runStage(ctx: Ctx, name: string, stage: Stage, repo: RepoEntry, k
     const reason = expected ? e.message : `Unexpected error: \`${e instanceof Error ? e.message : String(e)}\``;
     if (!expected) log.error(e);
     // Block on every other failure so a broken ticket can't burn tokens in a loop.
-    await block(ctx, issue, repo, name, reason, cleanup).catch((err) => log.error("failed to mark blocked", err));
+    await block(ctx, issue, repo, name, reason, cleanup, e instanceof Blocked ? e.addLabels : []);
   } finally {
     // A quiet stage that did work set its own step.
     if (tracked || ctx.state.get(key)?.stage === name) {
@@ -83,8 +91,9 @@ export async function recoverInterrupted(ctx: Ctx): Promise<void> {
         const issue = await tracker.getIssue(key);
         if (issue.labels.includes(LABELS.building)) {
           if (t.prUrl && t.history.at(-1)?.outcome === `PR ${t.prUrl}`) {
-            await tracker.comment(key, `**The factory was stopped just after opening the PR:** [${t.prUrl}](${t.prUrl}). It carries on with the review. Screenshots may be missing from this ticket; they are in the PR.`);
+            // Labels first: once they are set, a retry finds nothing to do, so the comment can't repeat.
             await tracker.updateLabels(key, [LABELS.prOpen], [LABELS.building]);
+            await tracker.comment(key, `**The factory was stopped just after opening the PR:** [${t.prUrl}](${t.prUrl}). It carries on with the review. Screenshots may be missing from this ticket; they are in the PR.`);
           } else {
             await block(ctx, issue, repo, "build", `The factory was stopped during this build (${t.step ?? "step unknown"}), so it didn't finish.`, [LABELS.building]);
           }
@@ -104,9 +113,13 @@ export async function tick(ctx: Ctx): Promise<void> {
     if (stopping) return;
     try {
       const tracker = trackerFor(ctx, repo);
-      for (const key of await tracker.find("toClose", repo)) await runStage(ctx, "close", closeStage, repo, key);
-      for (const key of await tracker.find("toVerify", repo)) await runStage(ctx, "verify", verifyStage, repo, key);
-      for (const key of await tracker.find("toReview", repo)) await runStage(ctx, "review", reviewStage, repo, key);
+      await finishBlocks(ctx, repo);
+      for (const [queue, name, stage] of [["toClose", "close", closeStage], ["toVerify", "verify", verifyStage], ["toReview", "review", reviewStage]] as const) {
+        for (const key of await tracker.find(queue, repo)) {
+          if (stopping) return;
+          await runStage(ctx, name, stage, repo, key);
+        }
+      }
       if (ctx.cfg.spec_review !== "off") {
         for (const key of await tracker.find("toSpec", repo)) {
           if (stopping) return;
@@ -145,7 +158,7 @@ async function main() {
   for (const sig of ["SIGINT", "SIGTERM"] as const) {
     process.on(sig, () => {
       log.info(`${sig}: finishing the current stage, then exiting`);
-      stopping = true;
+      requestStop();
     });
   }
   while (!stopping) {
