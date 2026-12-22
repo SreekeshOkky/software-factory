@@ -97,15 +97,33 @@ export async function resetTree(dir: string): Promise<void> {
   await git(dir, "clean", "-fd", "--quiet");
 }
 
-/** Commit that carries the `Factory-Phase: red` trailer, oldest first. */
-export async function redCommits(dir: string, base: string): Promise<string[]> {
-  const out = await git(dir, "log", "--format=%H", "--reverse", "--grep=^Factory-Phase: red$", `origin/${base}..HEAD`);
+/**
+ * Replaces an agent's workspace with a clone of the `branch` it committed, so that what is
+ * checked is what gets pushed: uncommitted and ignored files, work on another branch, and
+ * the agent's git config and refs are all gone. Dependencies have to be installed again.
+ */
+export async function keepOnlyCommitted(dir: string, branch: string): Promise<void> {
+  const clean = `${dir}.clean`;
+  await removeDir(clean);
+  await must("git", ["clone", "--quiet", "--no-hardlinks", "--branch", branch, dir, clean], { asAgent: true });
+  await removeDir(dir);
+  await must("mv", [clean, dir], { asAgent: true });
+}
+
+/** Commits after `baseSha` that carry the `Factory-Phase: red` trailer, oldest first. */
+export async function redCommits(dir: string, baseSha: string): Promise<string[]> {
+  const out = await git(dir, "log", "--format=%H", "--reverse", "--grep=^Factory-Phase: red$", `${baseSha}..HEAD`);
   return out.split("\n").filter(Boolean);
 }
 
-export async function changedFiles(dir: string, base: string): Promise<string[]> {
-  const out = await git(dir, "diff", "--name-only", `origin/${base}...HEAD`);
-  return out.split("\n").filter(Boolean);
+/**
+ * Every path that differs between `baseSha` and HEAD. Pass a commit recorded before the
+ * agent ran: it can move `origin/*`. A rename lists both names, and names come unquoted,
+ * so neither hides a protected path.
+ */
+export async function changedFiles(dir: string, baseSha: string): Promise<string[]> {
+  const out = await git(dir, "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=none", baseSha, "HEAD");
+  return out.split("\0").filter(Boolean);
 }
 
 export async function waitForHttp(url: string, timeoutMs: number): Promise<boolean> {

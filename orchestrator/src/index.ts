@@ -67,6 +67,38 @@ async function runStage(ctx: Ctx, name: string, stage: Stage, repo: RepoEntry, k
   }
 }
 
+/**
+ * Deals with stages that were running when the factory was last killed (a crash, a reboot,
+ * a stop that outlasted its grace period). Most just run again, but a started build has left
+ * the queue: block it, or, if its PR is already open, let it go on to review. Call it only
+ * between ticks, in the one long-running factory: another process's running stage looks the same.
+ */
+export async function recoverInterrupted(ctx: Ctx): Promise<void> {
+  for (const [key, t] of Object.entries(ctx.state.all())) {
+    if (!t.stage) continue;
+    try {
+      const repo = ctx.cfg.repos.find((r) => r.name === t.repo);
+      if (repo && t.stage === "build") {
+        const tracker = trackerFor(ctx, repo);
+        const issue = await tracker.getIssue(key);
+        if (issue.labels.includes(LABELS.building)) {
+          if (t.prUrl && t.history.at(-1)?.outcome === `PR ${t.prUrl}`) {
+            await tracker.comment(key, `**The factory was stopped just after opening the PR:** [${t.prUrl}](${t.prUrl}). It carries on with the review. Screenshots may be missing from this ticket; they are in the PR.`);
+            await tracker.updateLabels(key, [LABELS.prOpen], [LABELS.building]);
+          } else {
+            await block(ctx, issue, repo, "build", `The factory was stopped during this build (${t.step ?? "step unknown"}), so it didn't finish.`, [LABELS.building]);
+          }
+        }
+      }
+      log.warn(`${key}: the ${t.stage} stage was interrupted when the factory last stopped`);
+      ctx.state.update(key, t.repo, { stage: undefined, step: undefined });
+    } catch (e) {
+      // `stage` is still set, so this is tried again before the next tick.
+      log.error(`could not recover ${key}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+}
+
 export async function tick(ctx: Ctx): Promise<void> {
   for (const repo of ctx.cfg.repos) {
     if (stopping) return;
@@ -117,6 +149,8 @@ async function main() {
     });
   }
   while (!stopping) {
+    // `--once` may run next to the long-running factory, whose stages aren't interrupted.
+    if (!once) await recoverInterrupted(ctx);
     await tick(ctx);
     if (once) break;
     for (let i = 0; i < cfg.poll_interval_seconds && !stopping; i++) await new Promise((r) => setTimeout(r, 1000));

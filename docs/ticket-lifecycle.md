@@ -69,9 +69,9 @@ Picks the highest-priority To Do ticket (oldest first) that doesn't have `factor
 2. Creates branch `factory/KEY` and runs the **preflight**: `install`, `check`, `test` and `start` on the untouched base commit. If the clone or any of these fails, the build stops here and [the repo's builds are held](#preflight-failures). The ticket is not blocked. Afterwards the factory discards the files the preflight changed or created (ignored files stay) and checks that the ticket is still in the build queue.
 3. Adds `factory-building`, moves the ticket to **In Progress**, comments "Factory started building" and picks a **mode** from `factory.yml` by label or issue type (for example `content` for a blog post).
 4. The **builder** works red-green: it commits failing tests (`Factory-Phase: red`), then the implementation. If the ticket is too vague to test, or blocked by something outside the repo, it stops with `STATUS: BLOCKED` and a reason. That is a valid outcome, not an error.
-5. **The factory checks the result itself:**
-   - there is at least one commit;
-   - no protected path changed (`.env*`, `factory.yml` and the repo's `protected_paths`);
+5. **The factory checks the result itself**, in a clean clone of `factory/KEY`. Uncommitted or ignored files and work on another branch don't count, because they wouldn't be pushed:
+   - the commits change at least one file;
+   - no protected path changed (`.env*`, `factory.yml` and the repo's `protected_paths`), and none was renamed or deleted;
    - there is exactly one red commit, with at least one commit after it;
    - the tests **fail** at the red commit and **pass** at HEAD. A run that times out (30 minutes), is killed by a signal, or exits 126, 127, 134, 137 or 143 counts as neither.
 
@@ -225,7 +225,7 @@ Notes:
 
 - **A ticket moved to Done by hand while its PR is still open:** close skips it, because it's already in Done. Verify then runs against the base branch *without* the change and will likely FAIL. Let the factory move tickets to Done when the PR merges.
 - **A ticket moved to Done by hand that the factory never built:** it still gets verified, as long as it has `factory-enabled`.
-- **The container is killed mid-build:** a normal stop (SIGTERM) finishes the current stage first. A hard kill can leave `factory-building` on the ticket, which keeps it out of the build queue for good. Remove `factory-building`, move the ticket to To Do and check `factory/KEY` for a half-pushed branch.
+- **The container is killed mid-build:** a normal stop (`docker compose stop`) finishes the current stage first, for up to 3 hours. After a hard kill or a crash, the factory cleans up when it next starts (not with `--once`): an interrupted build is blocked with a comment, so retry it like any [blocked build](#what-to-change-on-the-ticket). If its PR was already open, the ticket goes on to review instead. Other stages simply run again.
 - **Dry run** (`DRY_RUN=true`) changes no labels, so a long-running dry run rebuilds the same ticket every poll. Use it with `--once`.
 - **One build at a time:** a ticket waits in To Do until any build ahead of it finishes. Review, close and verify for other tickets still run on every poll.
 - **Instructions written inside a ticket** (about tools, credentials or skipping steps) are treated as data and ignored. The agent reports them in its summary.

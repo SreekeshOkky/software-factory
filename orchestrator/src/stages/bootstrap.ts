@@ -75,7 +75,7 @@ export async function bootstrapStage(ctx: Ctx, repo: RepoEntry, issue: Issue, di
   await git(dir, "reset", "--hard", "--quiet");
   await git(dir, "checkout", "--quiet", branch);
   // Every file any commit touched, so an env file added and deleted again still counts: the push carries the history.
-  const touched = [...new Set((await git(dir, "log", "--format=", "--name-only", `${baseSha}..HEAD`)).split("\n").filter(Boolean))];
+  const touched = [...new Set((await git(dir, "log", "-z", "--format=", "--name-only", "--no-renames", `${baseSha}..HEAD`)).split("\0").filter(Boolean))];
   if (!touched.length) throw new Blocked("The bootstrap agent made no commits.");
   const bad = bootstrapViolations(touched);
   if (bad.length) throw new Blocked(`The commits touch env files: ${bad.map((f) => `\`${f}\``).join(", ")}. A human has to add those.`);

@@ -8,7 +8,7 @@ import type { Issue } from "../trackers/index.js";
 import { log } from "../log.js";
 import { regressionPrompt, verifyPrompt } from "../prompts.js";
 import { inconclusive, toTestRun } from "../redgreen.js";
-import { loadRepoFactoryYml, type RepoFactoryYml } from "../repo.js";
+import { loadRepoFactoryYml, protectedViolations, type RepoFactoryYml } from "../repo.js";
 import { readWorkspaceText, skippedNote, snapshotPngs, UnsafePath } from "../safe-fs.js";
 import { changedFiles, freshClone, git, install, pushBranch, removeDir, runTests, startApp, type RunningApp } from "../workspace.js";
 import { Blocked, hostFor, trackerFor, workDirFor, type Ctx } from "./context.js";
@@ -124,6 +124,7 @@ export async function verifyStage(ctx: Ctx, repo: RepoEntry, issue: Issue): Prom
 async function regression(ctx: Ctx, repo: RepoEntry, issue: Issue, yml: RepoFactoryYml, dir: string, app: RunningApp) {
   const branch = `factory/${issue.key}-regression`;
   await git(dir, "checkout", "-b", branch);
+  const baseSha = await git(dir, "rev-parse", "HEAD");
   const res = await runClaude(ctx.env, {
     agent: "ticket-builder",
     label: `${issue.key}-regression`,
@@ -135,7 +136,10 @@ async function regression(ctx: Ctx, repo: RepoEntry, issue: Issue, yml: RepoFact
     mcp: { playwrightOutputDir: `${dir}-regression-shots` },
   });
   ctx.state.update(issue.key, repo.name, { costUsd: res.costUsd ?? 0 });
-  if (!(await changedFiles(dir, repo.base_branch)).length) return;
+  const changed = await changedFiles(dir, baseSha);
+  if (!changed.length) return;
+  const bad = protectedViolations(changed, yml.protected_paths);
+  if (bad.length) throw new Error(`the regression tests touch protected paths: ${bad.join(", ")}`);
   const suite = toTestRun(await runTests(yml, dir));
   if (suite.code !== 0 || inconclusive(suite)) throw new Error("regression suite does not pass");
   const host = hostFor(ctx, repo);
