@@ -1,0 +1,72 @@
+{
+  "showTags": false,
+  "showAttachments": false,
+  "hideUnresolved": false,
+  "showOrphans": true,
+  "showArrow": true,
+  "colorGroups": [
+    {
+      "query": "path:\"Stages/\"",
+      "color": {
+        "a": 1,
+        "rgb": 2275535
+      }
+    },
+    {
+      "query": "path:\"Agents/\"",
+      "color": {
+        "a": 1,
+        "rgb": 9926138
+      }
+    },
+    {
+      "query": "path:\"Concepts/\"",
+      "color": {
+        "a": 1,
+        "rgb": 5090295
+      }
+    },
+    {
+      "query": "path:\"Decisions/\"",
+      "color": {
+        "a": 1,
+        "rgb": 16739179
+      }
+    },
+    {
+      "query": "path:\"Modules/\"",
+      "color": {
+        "a": 1,
+        "rgb": 5361510
+      }
+    },
+    {
+      "query": "path:\"Contracts/\"",
+      "color": {
+        "a": 1,
+        "rgb": 16766011
+      }
+    },
+    {
+      "query": "path:\"Infrastructure/\"",
+      "color": {
+        "a": 1,
+        "rgb": 16749099
+      }
+    },
+    {
+      "query": "path:\"Tests/\"",
+      "color": {
+        "a": 1,
+        "rgb": 8818326
+      }
+    },
+    {
+      "query": "path:\"Guides/\"",
+      "color": {
+        "a": 1,
+        "rgb": 16221100
+      }
+    }
+  ]
+}

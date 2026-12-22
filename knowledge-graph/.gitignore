@@ -1,0 +1,3 @@
+# Personal Obsidian settings; only the graph colours are shared.
+.obsidian/*
+!.obsidian/graph.json
