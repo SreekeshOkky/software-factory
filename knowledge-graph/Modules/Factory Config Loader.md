@@ -13,6 +13,7 @@ depends_on:
   - "[[Progress Labels]]"
 tested_by:
   - "[[Bootstrap Tests]]"
+  - "[[Build Check Tests]]"
   - "[[Code Host Tests]]"
   - "[[Preflight Tests]]"
   - "[[Repo Contract Tests]]"

@@ -26,6 +26,7 @@ depends_on:
   - "[[Spec Stage]]"
 tested_by:
   - "[[Bootstrap Tests]]"
+  - "[[Build Check Tests]]"
   - "[[Spec Review Tests]]"
   - "[[Workspace Escape Tests]]"
 ---
@@ -39,7 +40,8 @@ Fed by the `toBuild` queue in [[Work Queues]].
 3. Creates `factory/KEY` and runs the [[Preflight]] on the untouched base commit. A failure holds the repo's builds and leaves the ticket in To Do.
 4. Checks that the ticket is still queued, then adds `factory-building`, moves it to In Progress and comments.
 5. Picks a [[Ticket Modes|mode]] and runs the [[Ticket Builder]].
-6. Checks that there are commits, that no [[Protected Paths]] changed, and that the [[Red-Green Check]] passes.
-7. Hands over to [[Publish PR]] for screenshots, the push, the PR and the ticket update.
+6. Kills what the agent left running and replaces the workspace with a clean clone of `factory/KEY`, so uncommitted files and work on another branch don't count.
+7. Checks there that the commits change something, that no [[Protected Paths]] changed since the base commit recorded in step 3, and that the [[Red-Green Check]] passes.
+8. Puts the branch back at the checked commit and hands over to [[Publish PR]] for screenshots, the push, the PR and the ticket update.
 
 If tests from the red commit changed later, the PR and ticket say so; it isn't a block. Any other failure goes to [[Blocking and Retry]]. Next comes the [[Review Stage]].

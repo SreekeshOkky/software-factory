@@ -20,6 +20,7 @@ depends_on:
   - "[[Workspace]]"
   - "[[Stage Context]]"
 tested_by:
+  - "[[Build Check Tests]]"
   - "[[Parsing Tests]]"
   - "[[Workspace Escape Tests]]"
 ---

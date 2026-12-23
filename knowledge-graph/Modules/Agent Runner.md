@@ -14,6 +14,7 @@ depends_on:
   - "[[Logger]]"
 tested_by:
   - "[[Bootstrap Tests]]"
+  - "[[Build Check Tests]]"
   - "[[Observability Tests]]"
   - "[[Parsing Tests]]"
   - "[[Preflight Tests]]"
